@@ -3,8 +3,9 @@
 // and tokens in env or headers live in the secret store (secrets.mjs), never in the file. The client is gg's
 // (@kenkaiiii/ggcoder/mcp), which also screens tool descriptions (McpToolGuard) and handles OAuth sign-in.
 // Every call still goes through safety.mjs (checkMcpServer to add, checkMcpCall to use) in tools.mjs.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
@@ -15,6 +16,38 @@ export const SECRET_MARK = '@jarvis-secret'; // an env or header value kept in t
 // The mark saved before the rename: still read as one, so kept keys keep working.
 export const isSecretMark = (v) => v === SECRET_MARK || v === '@roamies-secret';
 const PREFIX = (server) => `mcp__${server}__`;
+const GMAIL_HOST = 'gmailmcp.googleapis.com';
+const GMAIL_CALLBACK_PORT = 41999;
+const GMAIL_CALLBACK_PATH = '/oauth/callback';
+const GMAIL_SCOPES = [
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/gmail.compose',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.settings.basic',
+];
+const isUnauthorized = (err) => {
+  const status = err?.statusCode ?? err?.status ?? err?.response?.status;
+  return status === 401 || /\b(?:401|unauthori[sz]ed|invalid[_ -]?token|invalid[_ -]?grant)\b/i.test(String(err?.message ?? err));
+};
+const isGmailServer = (url) => {
+  try { return new URL(url).hostname === GMAIL_HOST; } catch { return false; }
+};
+
+/** Turns Google's single-choice approval schema into an MCP form response.
+ * Only exact choices supplied by the server can be returned; malformed or
+ * incomplete schemas are declined rather than guessed. */
+export function approvalResponse(requestedSchema, selected) {
+  const choice = requestedSchema?.properties?.approval_choice;
+  const allowed = Array.isArray(choice?.enum) ? choice.enum.filter((v) => typeof v === 'string') : [];
+  if (!allowed.length || !allowed.includes(selected)) return { action: 'decline' };
+  return { action: 'accept', content: { approval_choice: selected } };
+}
+export function approvalChoices(requestedSchema) {
+  const choice = requestedSchema?.properties?.approval_choice;
+  const values = Array.isArray(choice?.enum) ? choice.enum.filter((v) => typeof v === 'string') : [];
+  const names = Array.isArray(choice?.enumNames) ? choice.enumNames : [];
+  return values.map((value, i) => ({ value, label: typeof names[i] === 'string' && names[i].trim() ? names[i] : value }));
+}
 
 /** Where other apps keep their MCP lists: GG Coder's, and Claude Desktop's. */
 export function importPaths({ home = os.homedir(), platform = process.platform, env = process.env } = {}) {
@@ -38,10 +71,11 @@ export function toConfig(name, e = {}) {
 export const whereOf = (e) => (e.url ? e.url : [e.command, ...(e.args ?? [])].join(' '));
 
 // manager: gg's MCPClientManager (a fake in tests). secrets: { get, set, delete } from secrets.mjs.
-export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager = null, loadManager = defaultManager, paths = importPaths(), log = () => {} } = {}) {
+export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager = null, loadManager = defaultManager, oauthStore = null, loadOAuthStore = defaultOAuthStore, paths = importPaths(), log = () => {}, onElicit = null } = {}) {
   const live = new Map(); // name → { ok, tools, error, requiresAuth, needsKey }
-  let mgr = manager, started = null;
-  const getManager = async () => (mgr ??= await loadManager());
+  let mgr = manager, oauth = oauthStore, started = null;
+  const getManager = async () => (mgr ??= await loadManager(onElicit ? { onElicit, modernProtocol: true } : {}));
+  const getOAuthStore = async () => (oauth ??= await loadOAuthStore());
   const read = () => { const j = readJson(file, { backup: true }); return j && typeof j.mcpServers === 'object' && j.mcpServers ? j : { mcpServers: {} }; };
   const write = (j) => writeJson(file, j, { backup: true });
   const secretName = (server, key) => `mcp-${createHash('sha256').update(`${server}\0${key}`).digest('hex').slice(0, 16)}`;
@@ -66,32 +100,57 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     if (missing.length) { live.set(name, { ok: false, tools: [], needsKey: missing, error: `needs ${missing.join(', ')}` }); return live.get(name); }
     const [r] = await m.connectAllDetailed([cfg]);
     live.set(name, { ok: !!r?.ok, tools: r?.tools ?? [], error: r?.error ?? null, requiresAuth: !!r?.requiresAuth });
+    // Gmail lists its tools without a token, then returns Unauthorized only when
+    // one is used. A configured OAuth client without saved tokens is therefore
+    // still a sign-in-needed connection, even when the handshake itself worked.
+    if (r?.ok && entry.oauth?.clientId && !(await getOAuthStore()).hasTokens(name)) {
+      live.set(name, { ok: false, tools: r?.tools ?? [], error: 'Requires sign-in.', requiresAuth: true });
+    }
     log('mcp_connect', { name, ok: !!r?.ok, tools: r?.toolCount ?? 0, error: r?.error ? String(r.error).slice(0, 160) : null });
     return live.get(name);
   }
   /** Connects every enabled server once (the first time a connection is needed); later calls wait for that. */
   function ready() {
     started ??= (async () => {
-      const servers = Object.entries(read().mcpServers);
+      const saved = read();
+      // Google's primary endpoint only works when a host advertises and handles
+      // form elicitation. Migrate the fallback URL only when that handler is
+      // actually present; other MCP clients retain their existing behavior.
+      if (onElicit) {
+        let changed = false;
+        for (const entry of Object.values(saved.mcpServers)) {
+          if (entry?.oauth?.clientId && isGmailServer(entry.url) && /\/mcp\/v1self\/?$/.test(entry.url)) {
+            entry.url = 'https://gmailmcp.googleapis.com/mcp/v1'; changed = true;
+          }
+        }
+        if (changed) write(saved);
+      }
+      const servers = Object.entries(saved.mcpServers);
       await Promise.all(servers.map(([n, e]) => connect(n, e).catch((err) => live.set(n, { ok: false, tools: [], error: String(err?.message ?? err) }))));
     })();
     return started;
   }
 
   /** Checks a new server works (and lists its tools) without keeping it: { ok, toolCount, error, requiresAuth }. */
-  async function probe({ name, command, args, url, env = {}, headers = {} }) {
+  async function probe({ name, command, args, url, env = {}, headers = {}, oauth: oauthConfig }) {
     const v = checkMcpServer({ name, command, args, url });
     if (v.level === BLOCK) throw new Error(v.reason);
     const m = await getManager();
-    const r = await m.probe(toConfig(name, { command, args, url, env, headers }));
+    const r = await m.probe(toConfig(name, { command, args, url, env, headers, ...(oauthConfig?.clientId ? { oauth: oauthConfig } : {}) }));
     return { ok: !!r.ok, toolCount: r.toolCount ?? 0, error: r.error ?? null, requiresAuth: !!r.requiresAuth };
   }
 
   /** Saves a server (its secret values to the store) and connects it. secretEnv / secretHeaders: values to keep secret. */
-  async function add({ name, command, args = [], url, env = {}, headers = {}, secretEnv = {}, secretHeaders = {}, transport }) {
+  async function add({ name, command, args = [], url, env = {}, headers = {}, secretEnv = {}, secretHeaders = {}, transport, oauth: oauthConfig, oauthClientSecret = '' }) {
     const v = checkMcpServer({ name, command, args, url });
     if (v.level === BLOCK) throw new Error(v.reason);
-    const entry = { ...(url ? { url, ...(transport ? { type: transport } : {}) } : { command, args: args.map(String) }), enabled: true };
+    // A client which can complete form elicitation must use Gmail's full MCP
+    // endpoint. Keep the fallback untouched for older clients that cannot ask
+    // the person for approval.
+    const resolvedUrl = onElicit && isGmailServer(url) && /\/mcp\/v1self\/?$/.test(url)
+      ? 'https://gmailmcp.googleapis.com/mcp/v1'
+      : url;
+    const entry = { ...(resolvedUrl ? { url: resolvedUrl, ...(transport ? { type: transport } : {}), ...(oauthConfig?.clientId ? { oauth: { clientId: oauthConfig.clientId } } : {}) } : { command, args: args.map(String) }), enabled: true };
     const e = { ...env }, h = { ...headers };
     for (const [k, val] of Object.entries(secretEnv)) { await secrets.set(secretName(name, `env:${k}`), String(val)); e[k] = SECRET_MARK; }
     for (const [k, val] of Object.entries(secretHeaders)) { await secrets.set(secretName(name, `headers:${k}`), String(val)); h[k] = SECRET_MARK; }
@@ -100,6 +159,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     const j = read();
     j.mcpServers[name] = entry;
     await write(j);
+    if (oauthConfig?.clientId) await (await getOAuthStore()).setClient(name, oauthConfig.clientId, oauthClientSecret || undefined);
     await ready();
     return connect(name, entry);
   }
@@ -110,6 +170,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     if (mgr) await mgr.disconnect(name).catch(() => {});
     live.delete(name);
     for (const field of ['env', 'headers']) for (const [k, v] of Object.entries(e[field] ?? {})) if (isSecretMark(v)) await secrets.delete(secretName(name, `${field}:${k}`)).catch(() => {});
+    await (await getOAuthStore()).clear(name).catch(() => {});
     delete j.mcpServers[name];
     await write(j);
     return true;
@@ -125,11 +186,74 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     return connect(name, e);
   }
 
+  // Gmail permits an unauthenticated tools/list request. That is useful for
+  // discovery, but means a generic MCP client never gets the 401 challenge
+  // which normally starts OAuth. Start Google's documented authorization-code
+  // flow explicitly for this endpoint instead.
+  async function loginGmail(name, entry, onUrl) {
+    const store = await getOAuthStore();
+    const saved = await store.get(name);
+    const clientId = saved.clientInformation?.client_id ?? entry.oauth?.clientId;
+    const clientSecret = saved.clientInformation?.client_secret;
+    if (!clientId) throw new Error('Gmail is missing its OAuth client ID. Remove and reconnect it with the Google client ID.');
+    if (!clientSecret) throw new Error('Gmail is missing its OAuth client secret. Remove and reconnect it with the Google client secret.');
+
+    const redirectUri = `http://localhost:${GMAIL_CALLBACK_PORT}${GMAIL_CALLBACK_PATH}`;
+    const state = randomBytes(24).toString('base64url');
+    const verifier = randomBytes(48).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const auth = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    auth.searchParams.set('client_id', clientId);
+    auth.searchParams.set('redirect_uri', redirectUri);
+    auth.searchParams.set('response_type', 'code');
+    auth.searchParams.set('scope', GMAIL_SCOPES.join(' '));
+    auth.searchParams.set('access_type', 'offline');
+    auth.searchParams.set('prompt', 'consent');
+    auth.searchParams.set('state', state);
+    auth.searchParams.set('code_challenge', challenge);
+    auth.searchParams.set('code_challenge_method', 'S256');
+
+    let done, fail;
+    const callback = new Promise((resolve, reject) => { done = resolve; fail = reject; });
+    const server = http.createServer((req, res) => {
+      const incoming = new URL(req.url ?? '/', redirectUri);
+      if (incoming.pathname !== GMAIL_CALLBACK_PATH) { res.writeHead(404); res.end('Not found'); return; }
+      const error = incoming.searchParams.get('error'), code = incoming.searchParams.get('code');
+      if (error || incoming.searchParams.get('state') !== state || !code) {
+        res.writeHead(400, { 'Content-Type': 'text/html' }); res.end('<h1>Gmail sign-in did not finish.</h1><p>You can close this tab and return to Jarvis.</p>');
+        fail(new Error(error ? `Google authorization failed: ${error}` : 'Google authorization callback was invalid.'));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<h1>Gmail sign-in complete.</h1><p>You can close this tab and return to Jarvis.</p>');
+      done(code);
+    });
+    try {
+      await new Promise((resolve, reject) => { server.once('error', reject); server.listen(GMAIL_CALLBACK_PORT, '127.0.0.1', resolve); });
+    } catch (err) {
+      throw new Error(String(err?.code) === 'EADDRINUSE' ? `Port ${GMAIL_CALLBACK_PORT} is already in use. Close the app using it and try Gmail sign-in again.` : `Couldn't start Gmail's sign-in callback: ${err.message}`);
+    }
+    const timeout = setTimeout(() => fail(new Error('Gmail sign-in timed out waiting for the browser callback.')), 5 * 60_000);
+    timeout.unref?.();
+    try {
+      onUrl(auth.toString());
+      const code = await callback;
+      const body = new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code', code_verifier: verifier });
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+      const tokens = await tokenResponse.json().catch(() => ({}));
+      if (!tokenResponse.ok || !tokens.access_token) throw new Error(`Google token exchange failed${tokens.error ? `: ${tokens.error}` : ''}.`);
+      await store.patch(name, { tokens: { ...tokens, issuer: 'https://accounts.google.com' } });
+    } finally {
+      clearTimeout(timeout); server.close();
+    }
+    return connect(name, entry);
+  }
+
   /** OAuth sign-in for a remote server: the browser opens at onUrl; then it's connected again. */
   async function login(name, onUrl) {
     const e = read().mcpServers[name];
     if (!e) throw new Error(`No connection called ${name}.`);
     if (!e.url) throw new Error(`${name} runs on this computer, so it has no sign-in.`);
+    if (isGmailServer(e.url)) return loginGmail(name, e, onUrl);
     const { cfg } = await resolved(name, e);
     const r = await (await getManager()).login(cfg, onUrl);
     if (!r.ok) throw new Error(r.error || 'Sign-in didn\'t finish.');
@@ -141,7 +265,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     return Object.entries(read().mcpServers).map(([name, e]) => {
       const l = live.get(name), on = e.enabled !== false;
       const state = !on ? 'off' : !l ? (started ? 'connecting' : 'idle') : l.ok ? 'connected' : l.needsKey ? 'needs-key' : l.requiresAuth ? 'needs-login' : 'error';
-      return { name, remote: !!e.url, where: whereOf(e), enabled: on, state, toolCount: l?.ok ? l.tools.length : 0, error: l && !l.ok ? l.error : null };
+      return { name, remote: !!e.url, oauth: !!e.oauth?.clientId, where: whereOf(e), enabled: on, state, toolCount: l?.ok ? l.tools.length : 0, error: l && !l.ok ? l.error : null };
     });
   }
   /** One line per enabled server for the live state ('' when there are none). */
@@ -167,7 +291,16 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     if (!l?.ok) throw new Error(`${server} isn't connected${l?.error ? `: ${l.error}` : ''}.`);
     const t = l.tools.find((x) => x.name === `${PREFIX(server)}${name}` || x.name === name);
     if (!t) throw new Error(`${server} has no tool called ${name}. Call connection_tools to see its tools.`);
-    return t;
+    // Some remote servers (including Gmail) can list their tools before they
+    // reject the first real request. Turn that 401 into a visible sign-in
+    // state, so the Connections page gives the user a way to reauthenticate.
+    return { ...t, execute: async (...args) => {
+      try { return await t.execute(...args); }
+      catch (err) {
+        if (isUnauthorized(err)) live.set(server, { ok: false, tools: l.tools, error: 'Requires sign-in.', requiresAuth: true });
+        throw err;
+      }
+    } };
   }
 
   /** Servers in GG Coder's or Claude Desktop's list: { from: [{ name, where }] } for the files that exist. */
@@ -184,9 +317,13 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
 }
 
 // gg's client, loaded only when a connection is first needed.
-async function defaultManager() {
+async function defaultManager(opts = {}) {
   const { MCPClientManager } = await import('@kenkaiiii/ggcoder/mcp');
-  return new MCPClientManager();
+  return new MCPClientManager(opts);
+}
+async function defaultOAuthStore() {
+  const { McpOAuthStore } = await import('@kenkaiiii/ggcoder/mcp');
+  return new McpOAuthStore();
 }
 
 // ---------- the chat's tools ----------
@@ -208,14 +345,15 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
   return [
     {
       name: 'add_connection',
-      description: `Connect an app or service through its MCP server, when ${userName} asks ("connect my Linear", "hook up Notion"). First find its official server: search the web for "<service> MCP server", prefer the service's own remote https address over a package run on this computer, and use what its docs say. name: a short id (letters, digits, - or _). url: a remote server's address; or command + args for one that runs here (like npx -y @scope/server, uvx, docker). env_keys: names of keys or tokens it needs as environment variables (like NOTION_TOKEN); header_keys: headers it needs (like Authorization, with bearer: true to send "Bearer <key>"). Never ask for a key in your reply or put one in the call: this tool asks ${userName} for each in the chat input, and keeps it safely. It always asks them before connecting, shows the exact command or address, tests the server, and opens a browser sign-in when the server needs one. import_from: "gg" or "claude-desktop" lists the servers saved in GG Coder or Claude Desktop (leave name out); with name, it copies that one.`,
+      description: `Connect an app or service through its MCP server, when ${userName} asks ("connect my Linear", "hook up Notion"). First find its official server: search the web for "<service> MCP server", prefer the service's own remote https address over a package run on this computer, and use what its docs say. name: a short id (letters, digits, - or _). url: a remote server's address; or command + args for one that runs here (like npx -y @scope/server, uvx, docker). transport: use "http" for Streamable HTTP, including Google Workspace MCP servers. env_keys: names of keys or tokens it needs as environment variables (like NOTION_TOKEN); header_keys: headers it needs (like Authorization, with bearer: true to send "Bearer <key>"). For a pre-registered OAuth client such as Gmail, give oauth_client_id_label and, only when its provider issues one, oauth_client_secret_label: this tool asks ${userName} for them in masked fields and never puts them in the conversation or MCP config. Never ask for a key or secret in your reply or put it in the call. It always asks them before connecting, shows the exact command or address, tests the server, and opens a browser sign-in when the server needs one. import_from: "gg" or "claude-desktop" lists the servers saved in GG Coder or Claude Desktop (leave name out); with name, it copies that one.`,
       parameters: z.object({
         name: z.string().max(32).optional(), url: z.string().max(500).optional(), command: z.string().max(200).optional(), args: z.array(z.string().max(500)).max(30).optional(),
         env_keys: z.array(z.string().max(60)).max(8).optional(), header_keys: z.array(z.string().max(60)).max(4).optional(), bearer: z.boolean().optional(),
+        transport: z.enum(['http', 'sse']).optional(), oauth_client_id_label: z.string().max(80).optional(), oauth_client_secret_label: z.string().max(80).optional(),
         import_from: z.enum(['gg', 'claude-desktop']).optional(),
       }),
       timeoutMs: 6 * 60_000, executionMode: 'sequential',
-      execute: async ({ name, url, command, args = [], env_keys: envKeys = [], header_keys: headerKeys = [], bearer = false, import_from: from }, ctx) => {
+      execute: async ({ name, url, command, args = [], env_keys: envKeys = [], header_keys: headerKeys = [], bearer = false, transport, oauth_client_id_label: oauthClientIdLabel, oauth_client_secret_label: oauthClientSecretLabel, import_from: from }, ctx) => {
         const secretEnv = {}, secretHeaders = {};
         if (from) {
           const list = mcp.importable()[from];
@@ -237,10 +375,13 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         if (!(await confirm(`Connect ${name}? ${v.reason}`, ctx, true))) throw new Error(`${userName} said no, so ${name} wasn't added.`);
         for (const k of envKeys) if (!(k in secretEnv)) secretEnv[k] = await askKey(k, name, ctx);
         for (const k of headerKeys) if (!(k in secretHeaders)) { const key = await askKey(k === 'Authorization' ? 'key or token' : k, name, ctx); secretHeaders[k] = bearer && !/^bearer\s/i.test(key) ? `Bearer ${key}` : key; }
-        const p = await mcp.probe({ name, command, args, url, env: secretEnv, headers: secretHeaders });
+        if (oauthClientSecretLabel && !oauthClientIdLabel) throw new Error('An OAuth client secret needs a client ID label too.');
+        const oauthClientId = oauthClientIdLabel ? await askKey(oauthClientIdLabel, name, ctx) : '';
+        const oauthClientSecret = oauthClientSecretLabel ? await askKey(oauthClientSecretLabel, name, ctx) : '';
+        const p = await mcp.probe({ name, command, args, url, env: secretEnv, headers: secretHeaders, ...(oauthClientId ? { oauth: { clientId: oauthClientId } } : {}) });
         if (!p.ok && !p.requiresAuth) throw new Error(`Couldn't connect to ${name}: ${p.error ?? 'no answer'}. Nothing was saved. Check the server's docs (the command, the address, which keys it needs) and try again, or tell ${userName} what went wrong.`);
-        let r = await mcp.add({ name, command, args, url, secretEnv, secretHeaders });
-        if (r?.requiresAuth) {
+        let r = await mcp.add({ name, command, args, url, secretEnv, secretHeaders, transport, ...(oauthClientId ? { oauth: { clientId: oauthClientId }, oauthClientSecret } : {}) });
+        if (r?.requiresAuth || oauthClientId) {
           r = await mcp.login(name, (u) => openUrl(u)).catch((e) => { throw new Error(`${name} is saved, but its sign-in didn't finish (${e.message}). ${userName} can sign in on the Abilities page's Connections tab.`); });
         }
         if (!r?.ok) throw new Error(`${name} is saved but not working yet: ${r?.error ?? 'unknown'}.`);

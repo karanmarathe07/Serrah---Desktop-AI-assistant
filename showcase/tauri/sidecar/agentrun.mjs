@@ -121,6 +121,7 @@ async function run({ agent: a, model: md, content }) {
   else {
     agent = new Agent({
       ...common, provider: md.provider, maxTurnExtensions: 0, baseUrl: md.baseUrl, transportSessionId: a.id ? `jarvis-agent-${a.id}` : undefined,
+      ...(md.supportsImages === false ? { supportsImages: false } : {}),
       resolveCredentials: async () => {
         const c = await request({ t: 'creds' });
         if (!c?.apiKey) throw new Error(c?.error || 'No sign-in for this model.');

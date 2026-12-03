@@ -61,11 +61,15 @@ import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
+import {
+  CUSTOM_ENDPOINT_PROVIDER, customModelList, customModelsFor, findCustomModel, newCustomModel,
+  removeCustomCredential, runtimeIdOf, runtimeProviderOf, saveCustomCredential, storageKeyOf, toCustomModelInfo,
+} from './custommodels.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
 import { aboutJarvis } from './about.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
-import { createMcp, createMcpTools } from './mcp.mjs';
+import { approvalChoices, approvalResponse, createMcp, createMcpTools } from './mcp.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
@@ -118,6 +122,12 @@ const PROVIDER_LABELS = { ...Object.fromEntries(AUTH_PROVIDERS.map((p) => [p.val
 // What a sign-in is called (the product), where the provider's label is the company.
 const SIGNIN_NAMES = { anthropic: 'Claude', openai: 'ChatGPT' };
 const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);
+const CUSTOM_PROVIDER_LIST = [
+  { id: CUSTOM_ENDPOINT_PROVIDER, label: 'OpenAI-compatible (URL)', needsUrl: true },
+  ...MENU_PROVIDERS.filter((p) => p !== 'local').map((p) => ({ id: p, label: PROVIDER_LABELS[p] ?? p, needsUrl: false })),
+];
+const ALLOWED_CUSTOM_PROVIDERS = CUSTOM_PROVIDER_LIST.map((x) => x.id);
+const customProviderLabel = (p) => (p === CUSTOM_ENDPOINT_PROVIDER ? 'OpenAI-compatible' : PROVIDER_LABELS[p] ?? p);
 const FAST = { anthropic: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gemini-3.8-flash' };
 
 // ---------- config ----------
@@ -127,6 +137,17 @@ const DEFAULT_KEYS = process.platform === 'win32'
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL', ...(process.platform === 'darwin' ? { highlight: ['control', 'command'] } : {}) };
 // The look a fresh install starts with (sidekick LOOKS below).
 const DEFAULT_LOOK = 'jarvis';
+// NVIDIA's hosted NIM endpoint speaks the OpenAI-compatible chat API. The entry is visible
+// immediately; its API key stays in the keychain until the user supplies one in Settings.
+const NEMOTRON_35_SUPER_VL = {
+  id: 'nemotron-35-super-vl',
+  provider: CUSTOM_ENDPOINT_PROVIDER,
+  modelId: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+  label: 'NVIDIA Nemotron 3.5 Super VL',
+  baseUrl: 'https://integrate.api.nvidia.com/v1',
+  images: true,
+  ownKey: true,
+};
 const DEFAULTS = {
   provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,
   secondBrain: null, // the user's second brain (secondbrain.mjs): { root, raw, context, research, projects, agents }, '' = found in root; null = off
@@ -151,6 +172,7 @@ const DEFAULTS = {
   fishModel: FISH_CHOICES[0].id, // Drama 3 (most expressive) or S2.1 Pro (natural pace, cheaper)
   geminiVoices: {}, // look → the Gemini voice it speaks in, where picked in the setup guide or the panel (else GEMINI_LOOK_VOICES)
   geminiModel: GEMINI_MODEL, // Flash Lite (quick, cheaper) or Flash (studio quality)
+  customModels: [NEMOTRON_35_SUPER_VL], // user-defined custom models ({ id, provider, modelId, label, baseUrl?, images, ownKey })
 };
 const LINUX = process.platform === 'linux';
 // Linux: "x11" or "wayland" (the app says which). Wayland keeps apps from seeing the pointer over other apps and
@@ -219,6 +241,12 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
   // Before the Second brain page: the setting was the root folder alone. Its locations are found in it, once.
   if (typeof config.secondBrain === 'string') { config.secondBrain = migrateBrain(config.secondBrain); brainMigrated = true; }
 }
+const customModels = () => customModelList(config.customModels, ALLOWED_CUSTOM_PROVIDERS);
+const syncCustomModels = () => {
+  const list = customModels();
+  if (list.length) registerRuntimeModels(list.map(toCustomModelInfo));
+};
+syncCustomModels();
 // The second brain's locations in use (null when off or its root is gone): the saved ones, and each one left unset
 // found in root again (each new chat looks again; a saved one is never replaced). File tools, prompt and skills follow it.
 const brain = () => resolveBrain(config.secondBrain, HOME);
@@ -464,7 +492,16 @@ async function refreshAuthNow() {
     for (const k of apiKeyStorageKeys(meta.value)) jobs.push(auth.hasCredentials(k).catch(() => false).then((ok) => { if (ok) storedKeys.add(k); else storedKeys.delete(k); }));
   }
   for (const k of servers().map((x) => `local:${x.id}`)) jobs.push(auth.hasCredentials(k).catch(() => false).then((ok) => { if (ok) storedKeys.add(k); else storedKeys.delete(k); }));
+  for (const cm of customModels()) {
+    const sk = storageKeyOf(cm);
+    if (!sk) continue;
+    jobs.push(auth.hasCredentials(sk).catch(() => false).then((ok) => { if (ok) storedKeys.add(sk); else storedKeys.delete(sk); }));
+  }
   await Promise.all(jobs);
+  for (const cm of customModels()) {
+    const sk = storageKeyOf(cm);
+    if (sk && storedKeys.has(sk)) signedIn.set(runtimeProviderOf(cm), true);
+  }
 }
 // The local servers: Ollama, LM Studio and the ones the user added. Their models are found when they're connected:
 // those that can see and use tools. local.windows: the context Ollama really serves each model with, measured once
@@ -473,6 +510,7 @@ const servers = () => serverList(config.localServers);
 const local = { windows: new Map(), status: new Map(), warned: new Set() };
 async function syncLocal() {
   local.status = await syncServers(auth, servers(), { windows: local.windows }).catch(() => new Map());
+  syncCustomModels();
   return local.status;
 }
 // Ollama only: loads the model the way a request would and reads its real window, so requests are fitted to it.
@@ -534,11 +572,87 @@ async function removeServer(id) {
   agent = null; menu();
   panelNote(`${s.label} is ${s.custom ? 'removed' : 'disconnected'}.`);
 }
+async function addCustomModel(input, { fromGuide = false } = {}) {
+  const made = newCustomModel(config.customModels, input, {
+    allowedProviders: ALLOWED_CUSTOM_PROVIDERS,
+    providerLabel: customProviderLabel,
+    hasProviderAuth: (p) => !!oauthOn.get(p) || (AUTH_PROVIDERS.find((x) => x.value === p)?.methods?.includes('apikey') && apiKeyStorageKeys(p).some((k) => storedKeys.has(k))),
+  });
+  if (made.error) {
+    if (fromGuide) ob({ kind: 'login', provider: 'custom', phase: 'error', error: made.error });
+    else panelNote(made.error, true);
+    return;
+  }
+  const { entry, key, saveProviderKey } = made;
+  if (entry.ownKey) await saveCustomCredential(auth, entry, key);
+  else if (saveProviderKey) {
+    const meta = AUTH_PROVIDERS.find((p) => p.value === entry.provider);
+    const variant = meta?.apiKeyVariants?.[0];
+    const baseUrl = variant?.baseUrl ?? meta?.apiKeyBaseUrl;
+    await auth.setCredentials(variant?.key ?? entry.provider, { accessToken: key, refreshToken: '', expiresAt: Date.now() + 100 * 365 * 864e5, ...(baseUrl ? { baseUrl } : {}) });
+    if (CATALOG_PROVIDERS.includes(entry.provider)) refreshCatalogs(entry.provider);
+    if (entry.provider === 'gemini') await syncGeminiVoiceKey();
+  }
+  config.customModels = [...customModels(), entry];
+  syncCustomModels();
+  await refreshAuth();
+  const rp = runtimeProviderOf(entry), rid = runtimeIdOf(entry);
+  if (fromGuide || !config.provider || !canRun(config.provider, config.model)) {
+    config.provider = rp; config.model = rid;
+    config.lastModels = { ...config.lastModels, [rp]: rid };
+  }
+  saveConfig(); agent = null; menu();
+  if (fromGuide) { ob({ kind: 'login', provider: 'custom', phase: 'done' }); obState(); }
+  else panelNote(`${entry.label} is connected.`);
+}
+async function updateCustomKey(id, key) {
+  const cm = customModels().find((x) => x.id === id && x.ownKey);
+  if (!cm) return;
+  const clean = String(key ?? '').trim();
+  if (!clean && cm.provider !== CUSTOM_ENDPOINT_PROVIDER) return panelNote('Paste an API key first.', true);
+  await saveCustomCredential(auth, cm, clean);
+  await refreshAuth(); agent = null; menu();
+  panelNote(clean ? `Updated key for ${cm.label}.` : `Cleared key for ${cm.label}.`);
+}
+async function removeCustomModel(id) {
+  const cm = customModels().find((x) => x.id === id);
+  if (!cm) return;
+  try { await removeCustomCredential(auth, cm); } catch (e) {
+    console.error('remove custom model', e);
+    return panelNote(`I couldn't remove ${cm.label}. Try again in a moment.`, true);
+  }
+  config.customModels = customModels().filter((x) => x.id !== id);
+  clearRuntimeModels((m) => m.id === runtimeIdOf(cm) && m.provider === runtimeProviderOf(cm));
+  syncCustomModels();
+  await refreshAuth();
+  if (config.provider === runtimeProviderOf(cm) && config.model === runtimeIdOf(cm)) {
+    config.provider = null; config.model = null; ensureModel();
+  }
+  saveConfig(); agent = null; menu();
+  panelNote(`${cm.label} is removed.`);
+}
 // Some models run on only one kind of key (Kimi K2.8 Preview on a Kimi Code plan key, MiMo UltraSpeed on API Credits).
-const canRun = (p, id) => !!signedIn.get(p) && seesImages(p, id) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
-const runnable = (p) => getModelsForProvider(p).filter((m) => canRun(p, m.id));
+const hasBuiltInAuth = (p, id) => ((p === 'anthropic' || p === 'openai') && !!oauthOn.get(p))
+  || getAuthStorageKeys(p, id).some((k) => storedKeys.has(k));
+const canRun = (p, id) => {
+  if (!signedIn.get(p)) return false;
+  const cm = findCustomModel(customModels(), p, id);
+  if (cm) {
+    const sk = storageKeyOf(cm);
+    return sk ? storedKeys.has(sk) : hasBuiltInAuth(p, id);
+  }
+  return seesImages(p, id) && hasBuiltInAuth(p, id);
+};
+const runnable = (p) => {
+  const seen = new Set(), out = [];
+  for (const m of [...getModelsForProvider(p), ...customModelsFor(customModels(), p)]) {
+    if (seen.has(m.id) || !canRun(p, m.id)) continue;
+    seen.add(m.id); out.push(m);
+  }
+  return out;
+};
 function ensureModel() {
-  if (config.provider && getModel(config.model) && canRun(config.provider, config.model)) return true;
+  if (config.provider && (getModel(config.model) || findCustomModel(customModels(), config.provider, config.model)) && canRun(config.provider, config.model)) return true;
   // A local model stays picked while its server is closed; the request says to open it.
   if (config.provider === 'local' && parseLocalModelId(config.model ?? '') && signedIn.get('local')) return true;
   const p = ['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS].find((x) => runnable(x).length);
@@ -661,7 +775,11 @@ function noteTool(name) {
   if (routed) armRestore();
 }
 // Which of the provider's stored credentials this model uses (gemini-api, kimi-code, the ChatGPT plan before an OpenAI key…).
-const credsFor = (provider = config.provider, model = config.model) => auth.resolveCredentials(provider, { storageKeys: getAuthStorageKeys(provider, model) });
+const credsFor = (provider = config.provider, model = config.model) => {
+  const cm = findCustomModel(customModels(), provider, model);
+  const sk = cm && storageKeyOf(cm);
+  return auth.resolveCredentials(provider, { storageKeys: sk ? [sk] : getAuthStorageKeys(provider, model) });
+};
 
 const userName = (() => {
   try {
@@ -727,7 +845,26 @@ const agents = createAgents({
 tools.push(...agents.tools);
 // Connections (mcp.mjs): apps and services through their MCP servers, added only by asking Jarvis. Connected the
 // first time one is needed (or a moment after launch, when some are saved).
-const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data) });
+async function approveMcpForm({ server, message, requestedSchema }) {
+  const choices = approvalChoices(requestedSchema);
+  // Google Workspace currently asks for one enum field, approval_choice. Do
+  // not invent values for another form schema: declining is safer than sending
+  // a malformed or overly broad response.
+  if (!choices.length) return { action: 'decline' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5 * 60_000);
+  timer.unref?.();
+  try {
+    const selected = await ask({
+      prompt: `${server} needs your approval.\n${String(message ?? '').slice(0, 1800)}`,
+      placeholder: 'Choose what you allow', choices: choices.map((c) => c.label), choiceValues: choices.map((c) => c.value),
+    }, controller.signal);
+    return approvalResponse(requestedSchema, selected);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data), onElicit: approveMcpForm });
 tools.push(...createMcpTools({
   mcp, ask, isYes, userName, checkCall: checkMcpCall, openUrl: (u) => openUrl(u),
   allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow,
@@ -960,8 +1097,8 @@ const claudeCode = claudeCodeInstaller({
   resolve: () => resolveClaudeCodeBinary(), ensure: () => ensureClaudeCodeBinary(), log: (r) => logLine('claude_code_install', r),
 });
 // The Claude Code process when Anthropic is signed in with Claude (else null: the API, with a key or another provider).
-async function claudeCodeRoute(provider = config.provider) {
-  if (provider !== 'anthropic' || !(await auth.hasClaudeCodeLogin().catch(() => false))) return null;
+async function claudeCodeRoute(provider = config.provider, model = config.model) {
+  if (provider !== 'anthropic' || findCustomModel(customModels(), provider, model)?.ownKey || !(await auth.hasClaudeCodeLogin().catch(() => false))) return null;
   return { executable: claudeCode.binary(), env: claudeCodeEnv() };
 }
 // What a new agent runs on: the provider, model and route picked right now, with the chat's thinking level.
@@ -991,16 +1128,19 @@ async function agentModel(override) {
     const { pick } = firstFree(order, limits), cand = pick ?? (tries === 0 || !failure ? defaultSpecPick() : null);
     if (!cand) break;
     const sl = want && cand.spec === want.spec ? (want.slot ?? slotOf(want.spec)) : cand.slot;
-    try { cc = await claudeCodeRoute(cand.provider); use = cand; slot = sl; }
+    try { cc = await claudeCodeRoute(cand.provider, cand.model); use = cand; slot = sl; }
     catch (e) { failure = e; logLine('agent_route', { spec: cand.spec, error: String(e.message) }); const i = order.findIndex((p) => p?.spec === cand.spec); if (i >= 0) order.splice(i, 1); else break; }
   }
   if (!use) throw failure ?? new Error(`No AI model is ready for an agent. Tell ${userName} to check the Model page in ${PANEL}.`);
   const provider = use.provider, model = use.model;
-  const m = getModel(model), c = cc ? {} : await credsFor(provider, model).catch(() => ({}));
+  const m = getModel(model), cm = findCustomModel(customModels(), provider, model), customInfo = cm ? toCustomModelInfo(cm) : null;
+  const c = cc ? {} : await credsFor(provider, model).catch(() => ({}));
   return {
     provider, model, route: cc ? 'claude-code' : 'api', cc: cc ?? undefined,
     thinking: thinkingFor(slot, provider, model),
-    baseUrl: c.baseUrl, modelInfo: provider === 'local' ? m : undefined, budget: Math.round(getContextWindow(model, { provider }) * 0.6),
+    baseUrl: c.baseUrl, modelInfo: customInfo ?? (provider === 'local' ? m : undefined),
+    supportsImages: customInfo ? customInfo.supportsImages : m?.supportsImages !== false,
+    budget: Math.round(getContextWindow(model, { provider }) * 0.6),
   };
 }
 let agentRoute = null;
@@ -1018,6 +1158,8 @@ function thinkingFor(slot, provider, model) {
 }
 function makeAgent(cc) {
   const m = getModel(config.model);
+  const cm = findCustomModel(customModels(), config.provider, config.model);
+  const supportsImages = cm ? cm.images !== false : m?.supportsImages !== false;
   controller = new AbortController();
   const prior = forProvider(session?.messages ?? [], session?.provider, config.provider);
   if (session) { session.provider = config.provider; session.model = config.model; }
@@ -1050,6 +1192,7 @@ function makeAgent(cc) {
   agent = new Agent({
     ...common,
     provider: config.provider,
+    supportsImages,
     // One hour on Anthropic (falls back to 5 min elsewhere); the key keeps one conversation on one cache.
     cacheRetention: 'long',
     promptCacheKey: session?.id ? `jarvis-${session.id}` : undefined,
@@ -1371,12 +1514,14 @@ async function readyAgent() {
   if (!ensureModel()) { openPanel('model'); return 'Sign in to an AI provider first: I opened the Model page for you. Then ask me again!'; }
   if (config.provider === 'local') {
     if (!getModel(config.model)) await syncLocal();
-    const s = serverFor(servers(), config.model), r = s && local.status.get(s.id);
-    if (!getModel(config.model)) {
-      if (!s) return `That model's server isn't on the Model page in ${PANEL} anymore. Pick another model there.`;
-      return r?.ok ? `${s.label} doesn't have ${parseLocalModelId(config.model)?.rawId ?? 'that model'} anymore. Pick another model on the Model page in ${PANEL}.` : /rejected/.test(r?.reason ?? '') ? downNote(s, r.reason) : `${downNote(s, r?.reason)} ${s.custom ? 'Start it' : 'Open it'}, then ask me again!`;
+    if (!findCustomModel(customModels(), 'local', config.model)) {
+      const s = serverFor(servers(), config.model), r = s && local.status.get(s.id);
+      if (!getModel(config.model)) {
+        if (!s) return `That model's server isn't on the Model page in ${PANEL} anymore. Pick another model there.`;
+        return r?.ok ? `${s.label} doesn't have ${parseLocalModelId(config.model)?.rawId ?? 'that model'} anymore. Pick another model on the Model page in ${PANEL}.` : /rejected/.test(r?.reason ?? '') ? downNote(s, r.reason) : `${downNote(s, r?.reason)} ${s.custom ? 'Start it' : 'Open it'}, then ask me again!`;
+      }
+      await measureLocal(config.model);
     }
-    await measureLocal(config.model);
   }
   if (!session) { session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; pruneSessions(); }
   if (agentStale && agent) { agent = null; }
@@ -2284,6 +2429,20 @@ function onSecondBrain(m) {
     return panelNote(`Made ${path.basename(r.locations.root)}: ${r.made.length} new${r.kept.length ? `, ${r.kept.length} kept as they were` : ''}. I work from it from now on.`);
   }
 }
+function customState() {
+  return {
+    customProviders: CUSTOM_PROVIDER_LIST,
+    customModels: customModels().map((cm) => {
+      const sk = storageKeyOf(cm), rp = runtimeProviderOf(cm);
+      const on = sk ? storedKeys.has(sk) : hasBuiltInAuth(rp, runtimeIdOf(cm));
+      return {
+        id: cm.id, provider: cm.provider, providerLabel: customProviderLabel(cm.provider),
+        modelId: cm.modelId, runtimeId: runtimeIdOf(cm), runtimeProvider: rp,
+        label: cm.label, baseUrl: cm.baseUrl ?? null, images: cm.images !== false, ownKey: !!cm.ownKey, on,
+      };
+    }),
+  };
+}
 function panelState() {
   const current = getModel(config.model);
   const doing = activity.doing();
@@ -2325,6 +2484,7 @@ function panelState() {
       return { id: x.id, label: x.label, custom: !!x.custom, baseUrl: x.custom ? x.baseUrl : null, images: !!x.supportsImages, on,
         note: !on || !r ? '' : !r.ok ? downNote(x, r.reason) : r.models.length ? '' : noModelsNote(x, r.all, true) };
     }),
+    ...customState(),
     loggingIn,
     recent: activity.recent,
     usage: usageToday.requests ? { requests: usageToday.requests, tokens: usageToday.tokens } : null,
@@ -2593,6 +2753,7 @@ async function onMenu(id, via) {
   else if (id.startsWith('signout:')) signOut(id.slice(8));
   else if (id.startsWith('local:connect:')) connectServer(id.slice(14));
   else if (id.startsWith('local:remove:')) removeServer(id.slice(13));
+  else if (id.startsWith('custom:remove:')) removeCustomModel(id.slice(14));
   else if (id.startsWith('size:') && SIZES.some(([s]) => s === id.slice(5))) { config.size = id.slice(5); saveConfig(); ui({ kind: 'size', size: config.size }); menu(); }
   else if (id.startsWith('look:')) setLook(id.slice(5));
   else if (/^voicemode_(classic|live)$/.test(id)) switchVoiceMode(id.slice(10));
@@ -2860,6 +3021,7 @@ function obState() {
     voiceMode: voiceModeOf(config), // the step-2 pick: Classic (any brain) or Live (a Gemini Live call, needs a Gemini key)
     oauth: signInCards(Object.keys(OAUTH), (id) => oauthOn.get(id), PROVIDER_LABELS),
     apikey: keyCards(AUTH_PROVIDERS, (id) => keyOn.get(id)),
+    ...customState(),
     connected: current && signedIn.get(config.provider) ? { provider: PROVIDER_LABELS[config.provider] ?? config.provider, model: current.name } : null,
     keys: keys(),
     actions: config.allowActions,
@@ -2947,6 +3109,14 @@ async function onGuide(m) {
   else if (m.type === 'ob_login' && OAUTH[m.provider]) oauthLogin(m.provider, typeof m.id === 'string' ? m.id.slice(0, 40) : undefined);
   else if (m.type === 'ob_login_cancel') cancelLogin(typeof m.id === 'string' ? m.id : undefined);
   else if (m.type === 'ob_apikey') apiKeyLogin(m.provider, String(m.key ?? '')).catch((e) => { const p = problem('key', e, { store: KEY_STORE }); ob({ kind: 'login', provider: m.provider, phase: 'error', error: p.text, ...linked(p) }); });
+  else if (m.type === 'ob_custom_model') addCustomModel({
+    provider: typeof m.provider === 'string' ? m.provider : '',
+    modelId: typeof m.modelId === 'string' ? m.modelId : '',
+    label: typeof m.label === 'string' ? m.label : '',
+    baseUrl: typeof m.baseUrl === 'string' ? m.baseUrl : '',
+    key: typeof m.key === 'string' ? m.key : '',
+    images: m.images !== false,
+  }, { fromGuide: true }).catch((e) => { const p = problem('key', e, { store: KEY_STORE }); ob({ kind: 'login', provider: 'custom', phase: 'error', error: p.text, ...linked(p) }); });
   else if (m.type === 'ob_files') ob({ kind: 'files', status: await filesStatus(!!m.request) });
   else if (m.type === 'set_actions') { config.allowActions = !!m.on; agents.setAllow(config.allowActions); saveConfig(); menu(); obState(); }
   else if (m.type === 'set_login') setLogin(!!m.on);
@@ -2986,6 +3156,17 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       .catch((e) => { const p = problem('key', e, { store: KEY_STORE }); panelNote(p.text, true, p); });
   } else if (m.type === 'panel_local_add' && typeof m.label === 'string' && typeof m.baseUrl === 'string') {
     addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
+  } else if (m.type === 'panel_custom_add' && typeof m.provider === 'string' && typeof m.modelId === 'string') {
+    addCustomModel({
+      provider: m.provider.slice(0, 40),
+      modelId: m.modelId.slice(0, 200),
+      label: typeof m.label === 'string' ? m.label.slice(0, 100) : '',
+      baseUrl: typeof m.baseUrl === 'string' ? m.baseUrl.slice(0, 500) : '',
+      key: typeof m.key === 'string' ? m.key.slice(0, 1000) : '',
+      images: m.images !== false,
+    }).catch((e) => { const p = problem('key', e, { store: KEY_STORE }); panelNote(p.text, true, p); });
+  } else if (m.type === 'panel_custom_key' && typeof m.id === 'string' && typeof m.key === 'string') {
+    updateCustomKey(m.id.slice(0, 50), m.key.slice(0, 1000)).catch((e) => { const p = problem('key', e, { store: KEY_STORE }); panelNote(p.text, true, p); });
   } else if ((m.type === 'panel_fishkey' || m.type === 'panel_geminikey') && typeof m.key === 'string') voiceKeyLogin({ provider: m.type === 'panel_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
   else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
   else if (m.type === 'ui_ready') {

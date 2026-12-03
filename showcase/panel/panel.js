@@ -14,9 +14,17 @@
   const act = (id, away = false) => { if (away) hide(); send({ type: 'menu', id }); };
 
   let state = null, tab = 'home', deferred = false;
+  const emptyCustomModel = () => ({ provider: 'openai-compat', modelId: '', label: '', url: '', key: '', images: true });
+  const NEMOTRON_PRESET = {
+    provider: 'openai-compat',
+    modelId: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    label: 'NVIDIA Nemotron 3.5 Super VL',
+    url: 'https://integrate.api.nvidia.com/v1',
+    images: true,
+  };
   // What's open in the panel itself: a key field (provider id, 'fish' or 'gemini'), the row action waiting for its
   // Confirm, each long list's page (pg) and how many rows fit on one (per, measured), Memory's tab and its search.
-  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', images: false }, addSent: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set() };
+  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', images: false }, addSent: null, custom: emptyCustomModel(), customSent: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set() };
   let armTimer = 0;
   const disarm = () => { clearTimeout(armTimer); if (ui.arm) { ui.arm = null; return true; } return false; };
 
@@ -582,11 +590,19 @@
       el('select', { 'aria-label': 'Model', 'data-k': 'model', on: { change: (e) => act(`model:${e.target.value}`) } },
         model ? null : el('option', { value: '', textContent: 'Pick a model', disabled: true, selected: true }),
         modelOptgroups(model))) : null;
-    // The accounts, then each local server (Ollama, LM Studio, the ones added) and the Add a server row.
+    // Custom models first (immediately visible), then accounts, local servers, and Add a server.
     const servers = state.localServers ?? [];
+    const customModels = state.customModels ?? [];
     if (ui.addSent != null && servers.length > ui.addSent) { ui.addSent = null; ui.add = { label: '', url: '', key: '', images: false }; if (ui.key === ADD) ui.key = null; }
-    const accounts = [...state.providers.filter((p) => p.id !== 'local' && (p.on || p.method)), ...servers.map((x) => ({ ...x, server: true })), { id: ADD, add: true }];
-    const { box, nav } = paged('accounts', accounts, (p) => (p.add ? addServerRow() : p.server ? serverRow(p) : el('li', { className: `acct${ui.key === p.id ? ' open' : ''}` },
+    if (ui.customSent != null && customModels.length > ui.customSent) { ui.customSent = null; ui.custom = emptyCustomModel(); if (ui.key === CUSTOM_ADD) ui.key = null; }
+    const accounts = [
+      { id: CUSTOM_ADD, customAdd: true },
+      ...customModels.map((x) => ({ ...x, customModel: true, rowId: `cm:${x.id}` })),
+      ...state.providers.filter((p) => p.id !== 'local' && (p.on || p.method)),
+      ...servers.map((x) => ({ ...x, server: true })),
+      { id: ADD, add: true },
+    ];
+    const { box, nav } = paged('accounts', accounts, (p) => (p.customAdd ? addCustomModelRow() : p.customModel ? customModelRow(p) : p.add ? addServerRow() : p.server ? serverRow(p) : el('li', { className: `acct${ui.key === p.id ? ' open' : ''}` },
       el('div', { className: 'setting' },
         // Connected: a lit dot by the name, its word in a tooltip (and for screen readers).
         el('span', { className: 'acct-name' }, p.label, p.on ? el('span', { className: 'led on', role: 'img', 'aria-label': p.method === 'local' ? 'Connected' : 'Signed in', 'data-tip': p.method === 'local' ? 'Connected' : 'Signed in' }) : null),
@@ -597,18 +613,20 @@
           : p.method === 'oauth' ? (p.key ? el('span', { className: 'links' }, signIn(p), addKey(p)) : signIn(p))
           : addKey(p)),
       p.method === 'key' || p.key ? keyForm(p.id, p.label, (key, kind) => send({ type: 'panel_key', provider: p.id, kind, key }), p.kinds) : null)),
-    { label: 'Accounts', pin: accounts.findIndex((p) => p.id === ui.key) });
+    { label: 'Accounts', pin: accounts.findIndex((p) => (p.rowId ?? p.id) === ui.key) });
     // Tabs, so each part fits the window: the model you talk to, hybrid models, subagents, backups and the accounts. The
     // middle three need a signed-in account; with none, the page opens on Accounts.
     const hybrid = hybridGroup(), crew = subagentGroup(), backups = fallbackGroup();
     const tabs = [['default', 'Default'], hybrid ? ['hybrid', 'Hybrid'] : null, crew ? ['crew', 'Subagents'] : null, backups ? ['backups', 'Backups'] : null, ['accounts', 'Accounts']].filter(Boolean);
     const t = pageTab('model', tabs, on.length ? 'default' : 'accounts');
     const head = el('div', { className: 'mhead' }, tabRow('Model', 'model-panel', tabs, t, (id) => { ui.tabs.model = id; }));
-    if (t === 'accounts') return [head, tabPanel('model-panel', t, el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('p', { textContent: 'Sign in to use their models.' })), box)), foot(null, nav)];
+    if (t === 'accounts') return [head, tabPanel('model-panel', t, el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('p', { textContent: 'Sign in, paste an API key, or add any custom model.' })), box)), foot(null, nav)];
+    const openCustom = link('Add custom model or API key', () => { ui.tabs.model = 'accounts'; ui.key = CUSTOM_ADD; render(`key-${CUSTOM_ADD}`); }, { k: 'goto-custom' });
     return [head, tabPanel('model-panel', t, ...(t === 'hybrid' ? [hybrid] : t === 'crew' ? [crew] : t === 'backups' ? [backups] : [group(null, 'Which AI answers you.', null,
-      select ?? el('p', { className: 'empty', textContent: 'Sign in on the Accounts tab first.' }),
+      select ?? el('p', { className: 'empty', textContent: 'Sign in or add a custom model on the Accounts tab first.' }),
       effortRow('default', model, true),
-      toggle('Lite mode', 'For small or local models. Fewer features.', state.lite, () => act('lite'), 'lite'))]))];
+      toggle('Lite mode', 'For small or local models. Fewer features.', state.lite, () => act('lite'), 'lite'),
+      openCustom)]))];
   }
   // Hybrid models: a fast default for chatting, and the jobs that switch to a model picked here, then back. Shown once
   // an account is signed in. Each job's value is '' (the default model) or 'provider:modelId'.
@@ -684,6 +702,55 @@
           el('span', { id: `lbl-crew-${c.id}` }, c.label, el('small', { className: 'wrap', textContent: c.via === 'hybrid' ? `${c.hint} Uses ${modelName(c.uses)}.` : c.hint })),
           crewSelect(c, hybridOn ? 'Follow hybrid' : 'Off', sa.codex)),
         c.value ? effortRow(`sub_${c.id}`, c.value) : null)) : null);
+  }
+  const CUSTOM_ADD = 'custom-add';
+  function customModelRow(x) {
+    const kid = `cm:${x.id}`, open = ui.key === kid;
+    const tip = `${x.providerLabel} · ${x.modelId}${x.baseUrl ? ` · ${x.baseUrl}` : ''}`;
+    const remove = armed('Remove', 'Confirm', `custom:remove:${x.id}`, `custom:remove:${x.id}`, `Remove ${x.label}`);
+    return el('li', { className: `acct${open ? ' open' : ''}` },
+      el('div', { className: 'setting' },
+        el('span', { className: 'acct-name' },
+          el('span', { className: 'acct-label', 'data-tip': tip, tabIndex: 0 }, x.label),
+          x.on ? el('span', { className: 'led on', role: 'img', 'aria-label': 'Connected', 'data-tip': 'Connected' }) : null),
+        el('span', { className: 'row-btns' },
+          x.ownKey ? link(open ? 'Cancel' : 'Change key', () => toggleKey(kid), { k: `addkey:${kid}`, aria: `${open ? 'Cancel changing' : 'Change'} ${x.label} API key` }) : null,
+          open ? null : remove)),
+      x.ownKey ? keyForm(kid, x.label, (key) => send({ type: 'panel_custom_key', id: x.id, key })) : null);
+  }
+  function addCustomModelRow() {
+    const c = ui.custom, open = ui.key === CUSTOM_ADD;
+    const provs = state.customProviders ?? [{ id: 'openai-compat', label: 'OpenAI-compatible (URL)', needsUrl: true }];
+    if (!provs.some((p) => p.id === c.provider)) c.provider = provs[0].id;
+    const isCompat = c.provider === 'openai-compat';
+    const provConnected = !isCompat && !!state.providers.find((p) => p.id === c.provider)?.on;
+    const field = (id, prop, label, o = {}) => el('span', { className: 'px field' }, el('input', {
+      id, value: c[prop], 'aria-label': label, placeholder: o.placeholder ?? label, type: o.type ?? 'text', autocomplete: 'off', spellcheck: false, maxLength: o.max ?? 200,
+      on: { input: (e) => { c[prop] = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') { e.stopPropagation(); closeKey(); } } } }));
+    const provSelect = el('span', { className: 'px field select' }, el('select', {
+      id: `key-${CUSTOM_ADD}`, 'aria-label': 'Provider or API format', 'data-k': `${CUSTOM_ADD}-prov`,
+      on: { change: (e) => { c.provider = e.target.value; render(`${CUSTOM_ADD}-prov`); } },
+    }, provs.map((p) => el('option', { value: p.id, textContent: p.label, selected: p.id === c.provider }))));
+    const save = () => {
+      const modelId = c.modelId.trim(), url = c.url.trim(), key = c.key.trim();
+      if (!modelId) return $(`${CUSTOM_ADD}-model`)?.focus();
+      if (isCompat && !url) return $(`${CUSTOM_ADD}-url`)?.focus();
+      if (!isCompat && url && !key) return $(`${CUSTOM_ADD}-key`)?.focus();
+      if (!isCompat && !url && !key && !provConnected) return $(`${CUSTOM_ADD}-key`)?.focus();
+      ui.customSent = (state.customModels ?? []).length;
+      send({ type: 'panel_custom_add', provider: c.provider, modelId, label: c.label.trim(), baseUrl: url, key, images: c.images });
+    };
+    return el('li', { className: `acct${open ? ' open' : ''}` },
+      el('div', { className: 'setting' },
+        el('span', { className: 'acct-label', 'data-tip': 'Enter any model ID and API key, or any OpenAI-compatible URL.' }, 'Custom model'),
+        el('span', { className: 'row-btns' },
+          link('Add Nemotron', () => { ui.custom = { ...emptyCustomModel(), ...NEMOTRON_PRESET }; ui.key = CUSTOM_ADD; render(`key-${CUSTOM_ADD}`); }, { k: 'add-nemotron', aria: 'Add NVIDIA Nemotron 3.5 Super VL' }),
+          link(open ? 'Cancel' : 'Add model', () => toggleKey(CUSTOM_ADD), { k: `addkey:${CUSTOM_ADD}`, aria: open ? 'Cancel adding a custom model' : 'Add a custom model' }))),
+      open ? el('div', { className: 'addserver', 'data-anim': `key-${CUSTOM_ADD}` },
+        el('div', { className: 'keyform' }, provSelect, field(`${CUSTOM_ADD}-model`, 'modelId', 'Model ID', { placeholder: 'Model ID (e.g. gpt-4o)', max: 200 })),
+        el('div', { className: 'keyform' }, field(`${CUSTOM_ADD}-url`, 'url', 'Base URL', { placeholder: isCompat ? 'https://api.groq.com/openai/v1' : 'Base URL (optional)', max: 500 }), field(`${CUSTOM_ADD}-label`, 'label', 'Display name (optional)', { placeholder: 'Name (optional)', max: 60 })),
+        el('div', { className: 'keyform' }, field(`${CUSTOM_ADD}-key`, 'key', 'API key', { placeholder: isCompat ? 'API key (optional for local)' : provConnected && !c.url.trim() ? 'API key (optional, uses saved)' : 'API key', type: 'password', max: 1000 }), btn('Save', save, { k: `save:${CUSTOM_ADD}` })),
+        toggle('Can see images', 'Turn off for text-only models.', c.images, () => { c.images = !c.images; render(`img:${CUSTOM_ADD}`); }, `img:${CUSTOM_ADD}`)) : null);
   }
   // A local server: connected (a lit dot) or not, its address if it was added, and why its models aren't in the
   // Model menu (not running, or none can see images). Ollama and LM Studio disconnect; added ones are removed.
@@ -958,7 +1025,7 @@
         el('span', { id: `lbl-mcp-${x.name}` }, el('span', { className: 'acct-name' }, x.name, x.state === 'connected' ? el('span', { className: 'led on', role: 'img', 'aria-label': 'Connected', 'data-tip': 'Connected' }) : null),
           el('small', { className: bad ? 'late' : '', textContent: (CONN_STATE[x.state] ?? CONN_STATE.idle)(x), title: x.where })),
         el('span', { className: 'row-btns' },
-          x.state === 'needs-login' ? link('Sign in', () => act(`mcp:login:${x.name}`, true), { k: `mcp:login:${x.name}`, aria: `Sign in to ${x.name}` }) : null,
+          (x.state === 'needs-login' || x.oauth) ? link('Sign in', () => act(`mcp:login:${x.name}`, true), { k: `mcp:login:${x.name}`, aria: `Sign in to ${x.name}` }) : null,
           armed('Remove', 'Confirm', `mcp:remove:${x.name}`, `mcp:remove:${x.name}`, `Remove the ${x.name} connection and its keys`),
           el('button', { className: 'px switch', type: 'button', role: 'switch', 'aria-checked': String(!!x.enabled), 'aria-labelledby': `lbl-mcp-${x.name}`, 'data-k': `mcp:sw:${x.name}`,
             on: { click: () => act(`mcp:${x.enabled ? 'off' : 'on'}:${x.name}`) } }))));
@@ -1348,6 +1415,14 @@
         { id: 'lmstudio', label: 'LM Studio', custom: false, baseUrl: null, on: q.has('local'), note: q.has('local') ? "LM Studio isn't running." : '' },
         ...(q.has('local') ? [{ id: 'gpu-box', label: 'GPU box', custom: true, baseUrl: 'http://192.168.1.40:8000/v1', on: true, note: 'None marked as seeing images. Re-add to change.' }] : []),
       ],
+      customProviders: [
+        { id: 'openai-compat', label: 'OpenAI-compatible (URL)', needsUrl: true },
+        { id: 'anthropic', label: 'Anthropic', needsUrl: false },
+        { id: 'openai', label: 'OpenAI', needsUrl: false },
+        { id: 'gemini', label: 'Gemini', needsUrl: false },
+        { id: 'openrouter', label: 'OpenRouter', needsUrl: false },
+      ],
+      customModels: [],
       loggingIn: null,
       recent: [
         { at: at - 20e3, kind: 'did', text: 'Saved to memory' },

@@ -7,15 +7,22 @@ import path from 'node:path';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-mcp-test-'));
 process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.JARVIS_DATA_DIR;
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
-const { SECRET_MARK, isSecretMark, createMcp, importPaths, toConfig, whereOf } = await import('../mcp.mjs');
+const { SECRET_MARK, approvalChoices, approvalResponse, isSecretMark, createMcp, importPaths, toConfig, whereOf } = await import('../mcp.mjs');
 // A key saved before the rename is marked '@roamies-secret': still a kept secret.
 assert.ok(isSecretMark(SECRET_MARK) && isSecretMark('@roamies-secret') && !isSecretMark('tok-123456'));
+const approvalSchema = { properties: { approval_choice: { enum: ['ALLOW_ONCE', 'DENY_ONCE', 'ALLOW_TOOL_ALWAYS'], enumNames: ['Allow once', "Don't allow", 'Always allow this tool'] } } };
+assert.deepEqual(approvalChoices(approvalSchema), [{ value: 'ALLOW_ONCE', label: 'Allow once' }, { value: 'DENY_ONCE', label: "Don't allow" }, { value: 'ALLOW_TOOL_ALWAYS', label: 'Always allow this tool' }]);
+assert.deepEqual(approvalResponse(approvalSchema, 'ALLOW_ONCE'), { action: 'accept', content: { approval_choice: 'ALLOW_ONCE' } }, 'the exact server enum is returned');
+assert.deepEqual(approvalResponse(approvalSchema, 'forged'), { action: 'decline' }, 'a value outside the schema is never sent');
 const { DIR, flushWrites } = await import('../store.mjs');
 
 // A fake gg client: "notes" has two tools, "linear" needs sign-in until login, "broken" never connects.
 const calls = [];
 let signedIn = false;
-const tool = (server, name, annotations) => ({ name: `mcp__${server}__${name}`, description: `${name} things`, rawInputSchema: { type: 'object' }, annotations, execute: async (args) => `ran ${name} ${JSON.stringify(args)}` });
+const tool = (server, name, annotations) => ({ name: `mcp__${server}__${name}`, description: `${name} things`, rawInputSchema: { type: 'object' }, annotations, execute: async (args) => {
+  if (server === 'expired') throw Object.assign(new Error('Unauthorized'), { status: 401 });
+  return `ran ${name} ${JSON.stringify(args)}`;
+} });
 const fake = {
   async connectAllDetailed(cfgs) {
     return cfgs.map((c) => {
@@ -32,11 +39,23 @@ const fake = {
 };
 const kept = new Map();
 const secrets = { get: async (k) => kept.get(k) ?? null, set: async (k, v) => { kept.set(k, v); }, delete: async (k) => { kept.delete(k); } };
+const oauthClients = new Map();
+const oauthStore = { setClient: async (name, clientId, clientSecret) => { oauthClients.set(name, { clientId, clientSecret }); }, clear: async (name) => { oauthClients.delete(name); }, hasTokens: async () => false };
 const ggFile = path.join(TMP, '.gg', 'mcp.json'), claudeFile = path.join(TMP, 'claude.json');
-const mcp = createMcp({ secrets, manager: fake, paths: { gg: ggFile, 'claude-desktop': claudeFile } });
+const mcp = createMcp({ secrets, manager: fake, oauthStore, paths: { gg: ggFile, 'claude-desktop': claudeFile } });
 
 assert.deepEqual(mcp.status(), [], 'nothing saved yet');
 assert.equal(mcp.liveText(), '');
+
+// A host that can render an elicitation form opts the existing MCP SDK into
+// modern protocol negotiation and advertises form capability on each request.
+let managerOptions;
+const eliciting = createMcp({ secrets, file: path.join(TMP, 'eliciting-mcp.json'), loadManager: async (opts) => { managerOptions = opts; return fake; }, oauthStore, onElicit: async () => ({ action: 'decline' }) });
+await eliciting.add({ name: 'form-server', url: 'https://forms.example.test/mcp' });
+assert.equal(managerOptions.modernProtocol, true);
+assert.equal(typeof managerOptions.onElicit, 'function');
+await eliciting.add({ name: 'gmail-form', url: 'https://gmailmcp.googleapis.com/mcp/v1self' });
+assert.equal(eliciting.status().find((s) => s.name === 'gmail-form').where, 'https://gmailmcp.googleapis.com/mcp/v1', 'a form-capable client uses Gmail\'s approval endpoint');
 
 // Adding: the key goes to the secret store, the file only says where it is.
 await mcp.add({ name: 'notes', command: 'npx', args: ['-y', '@acme/notes-mcp'], secretEnv: { NOTES_TOKEN: 'tok-123456' } });
@@ -45,8 +64,17 @@ const saved = JSON.parse(fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8'));
 assert.deepEqual(saved.mcpServers.notes, { command: 'npx', args: ['-y', '@acme/notes-mcp'], enabled: true, env: { NOTES_TOKEN: SECRET_MARK } });
 assert.ok(!fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8').includes('tok-123456'), 'no secret in the file');
 assert.deepEqual(calls.find((c) => c[0] === 'connect' && c[1] === 'notes')[2], { NOTES_TOKEN: 'tok-123456' }, 'the client gets the real key');
-assert.deepEqual(mcp.status()[0], { name: 'notes', remote: false, where: 'npx -y @acme/notes-mcp', enabled: true, state: 'connected', toolCount: 2, error: null });
+assert.deepEqual(mcp.status()[0], { name: 'notes', remote: false, oauth: false, where: 'npx -y @acme/notes-mcp', enabled: true, state: 'connected', toolCount: 2, error: null });
 assert.equal(mcp.liveText(), '- notes: connected, 2 tools');
+
+// A pre-registered OAuth client (such as Gmail's) uses Streamable HTTP. The ID
+// is portable config; its secret stays in the OAuth credential store.
+await mcp.add({ name: 'gmail', url: 'https://gmailmcp.googleapis.com/mcp/v1self', transport: 'http', oauth: { clientId: 'gmail-client-id' }, oauthClientSecret: 'gmail-client-secret' });
+await flushWrites();
+const gmailSaved = JSON.parse(fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8')).mcpServers.gmail;
+assert.deepEqual(gmailSaved, { url: 'https://gmailmcp.googleapis.com/mcp/v1self', type: 'http', oauth: { clientId: 'gmail-client-id' }, enabled: true });
+assert.deepEqual(oauthClients.get('gmail'), { clientId: 'gmail-client-id', clientSecret: 'gmail-client-secret' });
+assert.ok(!fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8').includes('gmail-client-secret'), 'OAuth secret is not in MCP config');
 
 // Tools: names without the mcp__server__ prefix, with schema and hints; a query narrows them; calls reach the server.
 const list = await mcp.tools('notes');
@@ -56,6 +84,12 @@ assert.deepEqual((await mcp.tools('notes', 'search')).map((t) => t.name), ['sear
 assert.equal(await (await mcp.tool('notes', 'search_notes')).execute({ q: 'x' }), 'ran search_notes {"q":"x"}');
 await assert.rejects(mcp.tool('notes', 'nope'), /no tool called nope[^]*connection_tools/);
 await assert.rejects(mcp.tools('ghost'), /No connection called ghost/);
+
+// A token can be rejected only when a real tool is called. Surface that as a
+// sign-in-needed connection so the panel offers its Sign in action.
+await mcp.add({ name: 'expired', url: 'https://expired.example/mcp' });
+await assert.rejects((await mcp.tool('expired', 'ping')).execute({}), /Unauthorized/);
+assert.equal(mcp.status().find((s) => s.name === 'expired').state, 'needs-login');
 
 // A remote one that needs sign-in: shown as such until login, which opens the browser and connects it.
 await mcp.add({ name: 'linear', url: 'https://mcp.linear.app/mcp' });
@@ -90,6 +124,8 @@ assert.equal(kept.size, 1);
 assert.ok(await mcp.remove('gh'));
 assert.equal(kept.size, 0, 'its secrets went too');
 assert.equal(mcp.has('gh'), false);
+assert.ok(await mcp.remove('gmail'));
+assert.equal(oauthClients.has('gmail'), false, 'removing an OAuth connection clears its OAuth credentials');
 assert.equal(await mcp.remove('gh'), false);
 
 // Importing: what's in GG Coder's and Claude Desktop's lists (only files that exist).
@@ -117,7 +153,7 @@ console.log('mcp ok');
   let answers = [];
   const ask = async (o) => { asked.push(o); return answers.shift() ?? null; };
   let skip = true;
-  const m = createMcp({ secrets, manager: fake, paths: { gg: ggFile, 'claude-desktop': claudeFile } });
+  const m = createMcp({ secrets, manager: fake, oauthStore, paths: { gg: ggFile, 'claude-desktop': claudeFile } });
   const opened = [];
   const T = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, skipAllow: () => skip, openUrl: (u) => opened.push(u), userName: 'Ken', checkCall: checkMcpCall }).map((t) => [t.name, t]));
   assert.deepEqual(Object.keys(T), ['add_connection', 'remove_connection', 'connection_tools', 'use_connection']);
@@ -140,6 +176,13 @@ console.log('mcp ok');
   assert.match(asked.at(-1).prompt, /Paste the NOTES_TOKEN for notes3/);
   assert.ok(!added.includes('tok-999') && [...kept.values()].includes('tok-999'), 'kept in the store, not in the reply');
 
+  // OAuth client details use the same masked prompt path, and the model can
+  // select Streamable HTTP without ever placing the client secret in a call.
+  answers = ['yes', 'gmail-client-id-2', 'gmail-client-secret-2'];
+  assert.match(await T.add_connection.execute({ name: 'oauth-agent', url: 'https://oauth.example.test/mcp', transport: 'http', oauth_client_id_label: 'OAuth client ID', oauth_client_secret_label: 'OAuth client secret' }), /^Connected oauth-agent/);
+  assert.deepEqual(oauthClients.get('oauth-agent'), { clientId: 'gmail-client-id-2', clientSecret: 'gmail-client-secret-2' });
+  assert.equal(asked.at(-1).mask, true, 'OAuth client secret is requested in a masked field');
+
   // No key given: not added.
   answers = ['yes', ''];
   await assert.rejects(T.add_connection.execute({ name: 'notes4', command: 'npx', args: ['x'], env_keys: ['K'] }), /didn't give the K/);
@@ -155,7 +198,7 @@ console.log('mcp ok');
   assert.equal(asked.length, 0);
 
   // A server that needs sign-in: the browser opens straight after it's added.
-  signedIn = false; answers = ['yes'];
+  signedIn = false; opened.length = 0; answers = ['yes'];
   assert.match(await T.add_connection.execute({ name: 'linear2', url: 'https://mcp.linear.app/mcp' }), /^Connected linear2/);
   assert.deepEqual(opened, ['https://linear.app/oauth?x=1'], 'sign-in opened in the browser');
 

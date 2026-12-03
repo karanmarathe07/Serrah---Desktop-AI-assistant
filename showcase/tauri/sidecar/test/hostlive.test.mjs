@@ -49,6 +49,13 @@ host({ kind: 'voice', type: 'state', state: 'listening' });
 assert.equal(allow.closed, true);
 assert.equal(answers()[0][1].msg.text, null);
 
+// MCP form choices preserve their opaque server values rather than treating
+// every non-first button as a generic denial.
+host({ kind: 'ask', id: 'google-approval', placeholder: 'Gmail needs approval', choices: ['Allow once', 'Do not allow', 'Always allow this tool'], choiceValues: ['ALLOW_ONCE', 'DENY_ONCE', 'ALLOW_TOOL_ALWAYS'] });
+const approval = bubbles.at(-1);
+approval.opts.onChoose(2);
+assert.equal(answers().at(-1)[1].msg.text, 'ALLOW_TOOL_ALWAYS');
+
 host({ kind: 'live', state: 'closed' });
 assert.ok(bubbles.filter((b) => b.kind === 'listen').every((b) => b.closed), 'hanging up closes the bubble');
 // Esc in a Live call hangs it up (the same hang-up as a tap of the chord), and Esc is held for the whole call even
