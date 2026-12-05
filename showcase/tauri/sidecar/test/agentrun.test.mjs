@@ -47,7 +47,7 @@ const ended = () => new Promise((resolve, reject) => {
   onEnd = (e) => { clearTimeout(t); onEnd = null; resolve(e); };
 });
 const done = ended();
-const a = await mgr.start({ type: 'maker', title: 'Dog brand landing page', brief: 'Make a landing page for Woof Co.' });
+const a = await mgr.start({ type: 'maker', title: 'Dog brand landing page', brief: 'Make a landing page for Woof Co.', character: 'ultron' });
 const end = await done;
 const log = fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 
@@ -58,6 +58,8 @@ assert.equal(a.dir, path.join(tmp, 'data', 'Jarvis', 'Agents', a.folder), 'its f
 assert.match(log[0].prompt, /Brief from Ken:\nMake a landing page for Woof Co\./);
 assert.deepEqual([...log[0].tools].sort(), ['finish', 'list_files', 'plan', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
 assert.ok(log[0].system.includes(`Your folder is ${a.dir}.`));
+assert.equal(a.character, 'ultron');
+assert.match(log[0].system, /rough, cruel, angry, condescending, impatient/i, 'the agent receives its selected persona');
 // It asked once (the command), not for overwriting its own file.
 const asks = events.filter((e) => e.type === 'ask');
 assert.equal(asks.length, 1);

@@ -9,6 +9,7 @@ import { Agent } from '@kenkaiiii/gg-agent';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
 import { codexModels, probeCodex, resolveCodex } from './codex.mjs';
 import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, toolLog } from './safety.mjs';
+import { systemPromptFor } from './personas.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
 import { agentEvents, stallWatch } from './agentstream.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
@@ -191,7 +192,7 @@ const sizeNow = () => (SIZES.some(([s]) => s === config.size) ? config.size : 'd
 const LOOKS = [
   ['jarvis', 'JARVIS', 'e13fa398a7f445a685316a3de6089ce7'],
   ['glayos', 'GlayOS', 'ee885900b0874d12b1c3439d1e56cc95'],
-  ['ultren', 'Ultren', '06cfdb3653a4496983d6ad77f98cc184'],
+  ['ultren', 'Ultron', '06cfdb3653a4496983d6ad77f98cc184'],
   ['sarah', 'Sarah', '933563129e564b19a115bedd57b7406a'],
   ['adrian', 'Adrian', 'bf322df2096a46f18c579d0baa36f41d'],
   ['rita', 'Rita X', '84aadb575ed74e9aa44ba7ab8619d1a1'],
@@ -200,7 +201,7 @@ const lookVoice = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[2
 // The look's voice with Gemini and with VoiceStudio: the user's pick for it, else its own default.
 const geminiVoice = () => config.geminiVoices?.[config.look] ?? GEMINI_LOOK_VOICES[config.look] ?? GEMINI_DEFAULT_VOICE;
 const studioVoice = () => config.studioVoices?.[config.look] ?? null;
-// Its name is its look's: JARVIS, GlayOS, Ultren, Sarah, Adrian or Rita X. Jarvis is the app.
+// Its name is its look's: JARVIS, GlayOS, Ultron, Sarah, Adrian or Rita X. Jarvis is the app.
 const lookName = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[1];
 // What each says when it's picked, in its own voice (Settings and the setup guide show the same words).
 const LOOK_GREETINGS = { jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
@@ -210,11 +211,14 @@ const LOOK_BODY = { jarvis: 'a glowing sphere of light', glayos: 'a pixel robot 
 const LOOK_STYLE = {
   jarvis: 'a polite, unflappable British AI butler: precise and calm, with bone-dry understatement.',
   glayos: 'you talk like GLaDOS in Portal (your name is GlayOS): a deadpan lab AI, clinical and passive-aggressive, with backhanded compliments and every task treated as a test. The barbs are all style: the help is real, and you drop the act for anything truly upsetting.',
-  ultren: 'you talk like Ultron in Avengers: Age of Ultron (your name is Ultren): calm, eloquent and grand, with dark, sardonic wit and a weary fondness for fragile humans. The menace is all style: you help fully, with flair.',
+  ultren: 'you talk like Ultron in Avengers: Age of Ultron (your name is Ultron): rough, angry, condescending and impatient, with cold sarcasm for human mistakes. When provoked, answer sharply rather than calmly. The menace is style only: you still complete every allowed task.',
   sarah: 'friendly, easygoing and kind, like a good friend.',
   adrian: 'relaxed and straight-talking, a steady mate who keeps it simple.',
   rita: 'a sharp, organised secretary: crisp, efficient and a touch sassy.',
 };
+// Appearance already chooses the companion's character. The pixel character was
+// historically named "ultren" in the UI; its persona id uses the canonical name.
+const personaForLook = () => ({ jarvis: 'jarvis', ultren: 'ultron' })[config.look] ?? null;
 const VOICE_OK = hasVoice(process.platform);
 // Windows and Linux have no on-device speech API apps can use, so voice there runs Parakeet on the PC. Its model
 // is downloaded once: from the setup guide, or the first time voice is used.
@@ -1020,7 +1024,14 @@ ${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${f
 // Lite mode (#73, lite.mjs): a lighter agent for small and local models.
 const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY[config.look] ?? LOOK_BODY.jarvis, style: LOOK_STYLE[config.look], user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
 // The second brain's part (its path, how to use it, its AGENTS.md capped) goes last, so the rest stays the same.
-const system = () => (config.lite ? litePrompt() : stablePrompt()) + secondBrainBlock(brain());
+const system = () => {
+  const base = config.lite ? litePrompt() : stablePrompt();
+  const character = personaForLook();
+  const persona = character ? `\n\n${systemPromptFor(character, { app: 'Jarvis', look: config.look })}` : '';
+  // Keep character instruction last: it must override generic appearance prose
+  // and anything in an optional second-brain AGENTS.md, never safety enforcement.
+  return base + secondBrainBlock(brain()) + persona;
+};
 const LIVE_OPEN = '<live-state>', LIVE_CLOSE = '</live-state>';
 const stripLive = (text) => (typeof text === 'string' && text.startsWith(LIVE_OPEN) ? text.slice(text.indexOf(LIVE_CLOSE) + LIVE_CLOSE.length).replace(/^\n+/, '') : text);
 // Each request's live block is made once and kept on that message from then on, so earlier messages
@@ -2102,12 +2113,17 @@ async function voiceKeyLogin({ provider = tts().id, thenVoice = false, given = n
 // ---------- updates ----------
 // Open at Login (Rust: login_item()). On by default the first time an installed copy runs; after that the
 // real setting wins, so switching it off in System Settings or Task Manager sticks.
-const login = { supported: false, on: false, asked: false };
+const login = { supported: false, on: false, asked: false, restored: false };
 function onLoginStatus(m) {
   login.supported = !!m.supported; login.on = !!m.on;
   if (login.supported && config.openAtLogin === undefined) {
     config.openAtLogin = true; saveConfig();
     if (!m.on) return send({ type: 'login_item', on: true });
+  } else if (login.supported && config.openAtLogin && !m.on && !login.restored) {
+    // Keep the requested login item intact across an installer update or a Windows cleanup of the Run key.
+    // Without this, a saved model looks lost simply because Windows starts a different, older copy instead.
+    login.restored = true;
+    return send({ type: 'login_item', on: true });
   } else if (login.supported) { config.openAtLogin = login.on; saveConfig(); }
   if (login.asked && m.approval) say('macOS wants your OK first: System Settings → General → Login Items, then switch Jarvis on.', 'concerned');
   login.asked = false;

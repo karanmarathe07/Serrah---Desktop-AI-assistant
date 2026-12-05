@@ -1,10 +1,11 @@
 // Models served by Ollama, LM Studio and the user's own servers. Run: npm test
 import assert from 'node:assert/strict';
-import { LOCAL_API_KEY_PLACEHOLDER, getAuthStorageKeys, getModel, getModelsForProvider } from '@kenkaiiii/gg-core';
+import { LOCAL_API_KEY_PLACEHOLDER, getAuthStorageKeys, getModel, getModelsForProvider, registerRuntimeModels } from '@kenkaiiii/gg-core';
 import {
   LMSTUDIO, MAX_SERVERS, MIN_CONTEXT, OLLAMA, OLLAMA_KEY, connectLocal, contextNote, downNote, forgetLocal, localModels, newServer, noModelsNote,
   serverFor, serverList, serverUrl, syncLocal,
 } from '../local.mjs';
+import { toCustomModelInfo } from '../custommodels.mjs';
 
 const model = (rawId, o = {}) => ({ rawId, endpointId: 'ollama', contextWindow: 4096, contextWindowKnown: false, supportsTools: true, supportsImages: true, supportsThinking: true, ...o });
 const probe = { endpoint: OLLAMA, reachable: true, models: [
@@ -112,20 +113,24 @@ assert.deepEqual(stored.at(-1), ['gpu-box', 'http://10.0.0.5:8000/v1', 'sk-new']
 // Syncing refreshes only connected servers, each replacing its own models; a server no longer connected loses its models.
 creds.set('local:ollama', { accessToken: LOCAL_API_KEY_PLACEHOLDER });
 const byServer = { ollama: [model('qwen3-vl:8b')], 'gpu-box': [vl('Qwen/Qwen3-VL-32B', { endpointId: 'gpu-box' })], lmstudio: [vl('qwen3-vl-8b', { endpointId: 'lmstudio' })] };
+// Custom OpenAI-compatible models also use the local runtime provider, but aren't local-server rows.
+// Refreshing the latter must not make the saved default disappear from the model picker.
+const custom = toCustomModelInfo({ id: 'nemotron', provider: 'openai-compat', modelId: 'nvidia/nemotron', label: 'Nemotron', baseUrl: 'https://api.example/v1', images: true, ownKey: true });
+registerRuntimeModels([custom]);
 seen.length = 0;
 const synced = await syncLocal(auth2, servers, { probe: fake((e) => byServer[e.id]) });
 assert.deepEqual([...synced.keys()], ['ollama', 'gpu-box'], "LM Studio isn't connected, so it isn't asked");
 assert.deepEqual(seen.find(([id]) => id === 'ollama'), ['ollama', undefined], 'no key is sent for the placeholder');
-assert.deepEqual(getModelsForProvider('local').map((m) => m.id).sort(), ['local/gpu-box/Qwen/Qwen3-VL-32B', 'local/ollama/qwen3-vl:8b']);
+assert.deepEqual(getModelsForProvider('local').map((m) => m.id).sort(), ['local/custom-nemotron/nvidia/nemotron', 'local/gpu-box/Qwen/Qwen3-VL-32B', 'local/ollama/qwen3-vl:8b'], 'a custom local model survives the server refresh');
 assert.deepEqual(getAuthStorageKeys('local', 'local/gpu-box/Qwen/Qwen3-VL-32B'), ['local:gpu-box']);
 creds.delete('local:gpu-box');
 await syncLocal(auth2, servers, { probe: fake((e) => byServer[e.id]) });
-assert.deepEqual(getModelsForProvider('local').map((m) => m.id), ['local/ollama/qwen3-vl:8b'], 'a removed server leaves the menu');
+assert.deepEqual(getModelsForProvider('local').map((m) => m.id).sort(), ['local/custom-nemotron/nvidia/nemotron', 'local/ollama/qwen3-vl:8b'], 'a removed server leaves the menu without removing a custom model');
 const dead = await syncLocal(auth2, servers, { probe: async (e) => ({ endpoint: e, reachable: false, reason: 'Not running', models: [] }) });
 assert.equal(dead.get('ollama').ok, false);
-assert.deepEqual(getModelsForProvider('local').map((m) => m.id), ['local/ollama/qwen3-vl:8b'], 'a closed server keeps its models, so asking says to open it');
+assert.deepEqual(getModelsForProvider('local').map((m) => m.id).sort(), ['local/custom-nemotron/nvidia/nemotron', 'local/ollama/qwen3-vl:8b'], 'a closed server keeps its models, so asking says to open it');
 forgetLocal('ollama');
-assert.deepEqual(getModelsForProvider('local'), []);
+assert.deepEqual(getModelsForProvider('local').map((m) => m.id), ['local/custom-nemotron/nvidia/nemotron']);
 
 // What each server's row says.
 assert.match(noModelsNote(OLLAMA, 3), /ollama pull qwen3-vl:8b/);

@@ -54,6 +54,10 @@ curl installers`. Types: ✨ feat · 🐛 fix · 🔧 chore · ♻️ refactor �
   (tested in `test/safety.test.mjs`); the hands helpers also refuse to type or click in the apps in `HANDS_OFF`
   (by bundle id in `hands/main.swift`, by program name in `hands-win/src/logic.rs`).
   Add a test case with every rule change.
+- Character voices are defined in `showcase/tauri/sidecar/personas.mjs`. Background agents accept a `character`
+  field (default `jarvis`); `getPersona` falls back to Jarvis for unknown IDs. To add a character, copy
+  `PERSONA_TEMPLATE`, fill every field (including examples), and add it to `PERSONAS` with a stable ID. Persona
+  text affects style only: `IMMUTABLE_SAFETY_RULES`, all `safety.mjs` checks, and HANDS_OFF protections always apply.
 - In-app updates read `latest.json` from the newest published release, signed with the key in the
   `TAURI_SIGNING_PRIVATE_KEY` secret. Keep `plugins.updater.pubkey` in `tauri.conf.json` matching it.
   When GitHub's release links fail, the updater falls back to the copy on the `updates` branch, which

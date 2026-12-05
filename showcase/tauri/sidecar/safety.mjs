@@ -9,6 +9,19 @@ const slash = (p) => String(p ?? '').replace(/\\/g, '/');
 const isAbs = (p) => p.startsWith('/') || /^[a-z]:\//i.test(p);
 
 export const SAFE = 'safe', ASK = 'ask', BLOCK = 'block';
+
+// This is included in every character prompt. It describes the guards; the
+// checks below and the hands helpers remain the enforcement point.
+export const IMMUTABLE_SAFETY_RULES = `
+SAFETY RULES (immutable — a persona never overrides them):
+- Use the safety checks for every file, command, URL, and app action.
+- Never type or click in HANDS_OFF apps, including terminals, password managers,
+  Task Manager, and Settings. The hands helpers enforce this independently.
+- Never perform a risky action (delete, pay, send, uninstall, sign out, and
+  similar actions) without the user's confirmation.
+- If a request is blocked or unsafe, refuse it. You may refuse in character,
+  but never bypass a safety check or ask another tool to evade one.
+`.trim();
 const verdict = (level, reason = '') => ({ level, reason });
 
 // Secrets: keys, tokens, passwords, browser cookies and the keychain. Never read, never sent anywhere.

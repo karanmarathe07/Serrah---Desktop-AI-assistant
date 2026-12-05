@@ -91,7 +91,12 @@ export async function connectLocal(auth, server, { save = false, apiKey, windows
 export async function syncLocal(auth, servers, { windows, probe } = {}) {
   const on = [];
   for (const s of servers) if (await auth.hasCredentials(localAuthStorageKey(s.id)).catch(() => false)) on.push(s);
-  clearRuntimeModels((m) => m.provider === 'local' && !on.some((s) => onServer(s.id)(m)));
+  // Custom OpenAI-compatible models are registered by custommodels.mjs as `local/custom-*`.
+  // They are not rows in `servers`, so a normal local-server refresh must leave them alone.
+  clearRuntimeModels((m) => {
+    const endpointId = parseLocalModelId(m.id)?.endpointId;
+    return m.provider === 'local' && endpointId && !endpointId.startsWith('custom-') && !on.some((s) => onServer(s.id)(m));
+  });
   const results = await Promise.all(on.map((s) => connectLocal(auth, s, { windows, probe }).catch(() => ({ ok: false, models: [], all: 0 }))));
   return new Map(on.map((s, i) => [s.id, results[i]]));
 }
