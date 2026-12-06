@@ -328,6 +328,47 @@ fn sidecar_send(app: AppHandle, msg: Value) {
     to_sidecar(&app, &msg);
 }
 
+/// Windows: bring a window to the front so it takes the keyboard, the way hands-win brings an app forward.
+/// A background process isn't allowed to take the foreground, so it borrows the front thread's input queue, and
+/// then taps Alt (which Windows counts as the user's own input) if that wasn't enough. True once it's in front.
+#[cfg(target_os = "windows")]
+fn force_foreground(hwnd: isize) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+        fn AttachThreadInput(id_attach: u32, id_attach_to: u32, attach: i32) -> i32;
+        fn BringWindowToTop(hwnd: isize) -> i32;
+        fn SetFocus(hwnd: isize) -> isize;
+        fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg != hwnd {
+            let (me, them) = (GetCurrentThreadId(), if fg != 0 { GetWindowThreadProcessId(fg, std::ptr::null_mut()) } else { 0 });
+            let attached = them != 0 && them != me && AttachThreadInput(me, them, 1) != 0;
+            let _ = SetForegroundWindow(hwnd);
+            let _ = BringWindowToTop(hwnd);
+            if attached {
+                let _ = AttachThreadInput(me, them, 0);
+            }
+            // Still behind (the foreground lock): a tap of Alt counts as the user's input, which lets it through.
+            if GetForegroundWindow() != hwnd {
+                keybd_event(0x12, 0, 0, 0); // VK_MENU down
+                keybd_event(0x12, 0, 2, 0); // and up
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+        let _ = SetFocus(hwnd);
+        GetForegroundWindow() == hwnd
+    }
+}
+
 /// The input bubble needs keystrokes: make the overlay key while typing, then hand focus back.
 #[tauri::command]
 fn set_typing(app: AppHandle, window: WebviewWindow, on: bool) {
@@ -341,6 +382,27 @@ fn set_typing(app: AppHandle, window: WebviewWindow, on: bool) {
     let _ = was;
     if on {
         let _ = window.set_focus();
+        // Windows: set_focusable(true) is applied on the event loop after this command returns, so focusing now
+        // meets a window that still has WS_EX_NOACTIVATE, which Windows won't activate: the field shows but every
+        // key keeps going to the app that was in front. Ask again once the flag has landed (and keep asking for a
+        // moment, as the foreground lock can need a second try).
+        #[cfg(target_os = "windows")]
+        {
+            let w = window.clone();
+            thread::spawn(move || {
+                for _ in 0..15 {
+                    thread::sleep(Duration::from_millis(40));
+                    if !TYPING.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if let Ok(h) = w.hwnd() {
+                        if force_foreground(h.0 as isize) {
+                            return;
+                        }
+                    }
+                }
+            });
+        }
         #[cfg(target_os = "linux")]
         if !linux::unmanaged_overlay() {
             linux::activate(&window);

@@ -171,6 +171,7 @@ const DEFAULTS = {
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
   studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
   fishModel: FISH_CHOICES[0].id, // Drama 3 (most expressive) or S2.1 Pro (natural pace, cheaper)
+  fishVoice: {}, // look → a custom Fish Audio voice id the user picked; null/absent means the look's own voice
   geminiVoices: {}, // look → the Gemini voice it speaks in, where picked in the setup guide or the panel (else GEMINI_LOOK_VOICES)
   geminiModel: GEMINI_MODEL, // Flash Lite (quick, cheaper) or Flash (studio quality)
   customModels: [NEMOTRON_35_SUPER_VL], // user-defined custom models ({ id, provider, modelId, label, baseUrl?, images, ownKey })
@@ -197,7 +198,18 @@ const LOOKS = [
   ['adrian', 'Adrian', 'bf322df2096a46f18c579d0baa36f41d'],
   ['rita', 'Rita X', '84aadb575ed74e9aa44ba7ab8619d1a1'],
 ];
+// The look's own Fish Audio voices, for the custom-voice picker.
+export const FISH_VOICES = [
+  { id: 'e13fa398a7f445a685316a3de6089ce7', name: 'JARVIS (default look)' },
+  { id: 'ee885900b0874d12b1c3439d1e56cc95', name: 'GlayOS' },
+  { id: '06cfdb3653a4496983d6ad77f98cc184', name: 'Ultron' },
+  { id: '933563129e564b19a115bedd57b7406a', name: 'Sarah' },
+  { id: 'bf322df2096a46f18c579d0baa36f41d', name: 'Adrian' },
+  { id: '84aadb575ed74e9aa44ba7ab8619d1a1', name: 'Rita X' },
+];
 const lookVoice = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[2];
+// The user's custom Fish Audio voice for this look, else the look's own voice.
+const fishVoice = () => config.fishVoice?.[config.look] ?? lookVoice();
 // The look's voice with Gemini and with VoiceStudio: the user's pick for it, else its own default.
 const geminiVoice = () => config.geminiVoices?.[config.look] ?? GEMINI_LOOK_VOICES[config.look] ?? GEMINI_DEFAULT_VOICE;
 const studioVoice = () => config.studioVoices?.[config.look] ?? null;
@@ -236,12 +248,15 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
   if (saved && typeof saved === 'object' && !Array.isArray(saved)) config = { ...DEFAULTS, ...saved };
   // A look that's gone (the old blob or the anime girl) is JARVIS now.
   if (!LOOKS.some(([id]) => id === config.look)) config.look = DEFAULT_LOOK;
-  // Before voices were per look: the one picked becomes the current look's.
+  // Before voices were per look: the one picked becomes the current look's. fishVoice is already a look → id map,
+  // so it isn't in this list (mapping it onto itself made the loop delete it on every start, losing the pick).
   for (const [one, each] of [['geminiVoice', 'geminiVoices'], ['studioVoice', 'studioVoices']]) {
     if (!(one in config)) continue;
     if (config[one]) config[each] = { [config.look ?? DEFAULT_LOOK]: config[one], ...config[each] };
     delete config[one];
   }
+  // An older fishVoice was one id (the old JARVIS default), not a map: drop it. A look → id map is kept.
+  if (!config.fishVoice || typeof config.fishVoice !== 'object' || Array.isArray(config.fishVoice)) config.fishVoice = {};
   // Before the Second brain page: the setting was the root folder alone. Its locations are found in it, once.
   if (typeof config.secondBrain === 'string') { config.secondBrain = migrateBrain(config.secondBrain); brainMigrated = true; }
 }
@@ -328,7 +343,7 @@ function aimSpeaker(id) {
   speech.setStudioSpeak?.(config.studioSpeak); // how much VoiceStudio says out loud
   if (TTS[id]?.local) speech.setLocalVoice(studioVoice());
   else if (id === 'gemini') { speech.setVoice(geminiVoice()); speech.setModel(config.geminiModel); }
-  else { speech.setVoice(lookVoice()); speech.setModel(config.fishModel); }
+  else { speech.setVoice(fishVoice()); speech.setModel(config.fishModel); }
 }
 // The same, with its key: the one given, else the saved one.
 async function useTts(id, key) {
@@ -1973,7 +1988,7 @@ function setLook(l) {
   config.look = l; saveConfig();
   agentStale = true; // its name is in the prompt
   // Each look has its own voice with every service.
-  if (tts().id === 'fish') speech.setVoice(lookVoice());
+  if (tts().id === 'fish') speech.setVoice(fishVoice());
   else if (tts().id === 'gemini') speech.setVoice(geminiVoice());
   else speech.setLocalVoice(studioVoice());
   ui({ kind: 'look', look: l }); menu();
@@ -2054,6 +2069,13 @@ function setGeminiVoice(v) {
   if (tts().id === 'gemini') speech.setVoice(v);
   menu(); if (onboarding) obState();
   if (tts().id === 'gemini' && VOICE_ON()) speakLine('This is how I sound.');
+}
+function setFishVoice(v) {
+  if (!v || typeof v !== 'string' || v === fishVoice()) return;
+  config.fishVoice = { ...config.fishVoice, [config.look]: v }; saveConfig(); // this look's
+  if (tts().id === 'fish') speech.setVoice(v);
+  menu(); if (onboarding) obState();
+  if (tts().id === 'fish' && VOICE_ON()) speakLine('This is my new voice.');
 }
 
 async function removeVoiceKey(id = tts().id) {
@@ -2513,6 +2535,7 @@ function panelState() {
     size: sizeNow(), sizes: SIZES,
     voiceMode: voiceModeOf(config), replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
+    fishVoice: fishVoice(), fishVoices: FISH_VOICES,
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
     geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
     studio: tts().local ? studioState() : null,
@@ -2784,6 +2807,7 @@ async function onMenu(id, via) {
   else if (id.startsWith('fishmodel:') && FISH_CHOICES.some((c) => c.id === id.slice(10))) {
     config.fishModel = id.slice(10); saveConfig(); speech.setModel(config.fishModel); menu();
   }
+  else if (id.startsWith('fishvoice:')) setFishVoice(id.slice(10));
   else if (id === 'fishkey') voiceKeyLogin({ provider: 'fish' });
   else if (id === 'fishkey_remove') removeVoiceKey('fish');
   else if (id === 'geminikey') voiceKeyLogin({ provider: 'gemini' });

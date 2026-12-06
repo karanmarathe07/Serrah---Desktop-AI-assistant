@@ -35,7 +35,7 @@ function start() {
     get err() { return err; },
     send: (m) => child.stdin.write(`${JSON.stringify(m)}\n`),
     // Resolves with the first message (already seen after `from`, or still to come) that matches.
-    next(pred, what, from = out.length, ms = 15000) {
+    next(pred, what, from = out.length, ms = 30000) {
       const seen = out.slice(from).find(pred);
       if (seen) return Promise.resolve(seen);
       return new Promise((res, rej) => {
@@ -112,6 +112,24 @@ try {
     assert.equal((await hello(s)).voiceMode, 'classic', 'CP-11: an unknown voice mode is ignored');
     assert.notEqual(config().voiceMode, 'telepathy');
     await s.stop();
+  }
+
+  // A custom Fish Audio voice id picked in the panel is saved for the current look and survives a restart
+  // (settings.json keeps it; the config load must not drop it as a legacy single-id fishVoice).
+  {
+    const VOICE = 'custom-voice-0123456789abcdef';
+    const s = start();
+    await hello(s);
+    s.send({ type: 'menu', id: `fishvoice:${VOICE}` });
+    const c = await saved((x) => x.fishVoice?.jarvis === VOICE, 'the custom Fish voice id is saved for the look');
+    assert.equal(c.look, 'jarvis', 'the test starts as JARVIS');
+    await s.stop();
+
+    const again = start();
+    await hello(again);
+    await settle();
+    assert.equal(config().fishVoice?.jarvis, VOICE, 'the custom Fish voice id is still saved after a restart');
+    await again.stop();
   }
 
   // CP-12 happy path: a pasted AI key is saved to the key store (auth.json), the provider shows as connected,

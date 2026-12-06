@@ -886,6 +886,12 @@
             Object.fromEntries(state.fishModels.map((c) => [c.id, `${WHY_LONG[c.id] ?? ''} ${price(c)}`.trim()]))),
           el('p', { className: `why${state.fishFree ? ' late' : ''}`, textContent: state.fishFree ? "No credit left, so it's on Fish's free tier" : WHY[state.fishModel] ?? '' }),
         ) : null,
+        tts === 'fish' && state.replies === 'voice' ? el('div', { className: 'reveal', 'data-anim': 'fish-voice' },
+          el('p', { className: 'sub', textContent: `Voice for ${state.name}` }),
+          el('span', { className: 'px field' },
+            el('input', { type: 'text', 'aria-label': 'Fish Audio voice id', 'data-k': 'fishvoice', value: state.fishVoice ?? '', placeholder: 'Paste a Fish Audio voice id…', maxLength: 200, on: { change: (e) => act(`fishvoice:${e.target.value}`) } })),
+          el('p', { className: 'why', textContent: 'Paste any Fish Audio voice id. Your look’s own voice is used by default.' })
+        ) : null,
         local ? null : el('div', { className: 'setting' },
           el('span', {}, `${T} key`, el('small', { textContent: shared ? 'Shared with the Model page' : hasKey ? `Saved in ${where()}` : 'Needed for spoken replies' })),
           el('span', { className: 'row-btns' },
