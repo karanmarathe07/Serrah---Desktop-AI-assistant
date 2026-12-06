@@ -3,7 +3,7 @@
 Jarvis (based on Roamies): a Tauri 2 desktop app (Rust shell in `showcase/tauri/src-tauri`), a Node sidecar that runs the
 agent (`showcase/tauri/sidecar`), shared browser JS in `showcase/jarvis`, macOS Swift helpers built by
 `src-tauri/build.rs`, and two Windows helpers built by `build.sh` for Windows targets: voice
-(`src-tauri/voice-win`, Rust + Parakeet; `--transcribe <wav>` and `--test-audio <wav>` test speech without a
+(`src-tauri/voice-win`, Rust + Qwen3-ASR 0.6B GGUF via transcribe.cpp; `--transcribe <wav>` and `--test-audio <wav>` test speech without a
 Windows PC, see the top of its `main.rs`) and hands (`src-tauri/hands-win`, the twin of `hands/main.swift`: same
 commands and JSON, over Win32, UI Automation and Windows OCR). Only hands-win's `logic.rs` builds off Windows, so
 `cargo test` there runs its checks anywhere; `jarvis-hands --smoke` drives Notepad on a real Windows desktop (CI).
@@ -30,7 +30,7 @@ There is no linter configured yet.
 
 Releases: bump the version in `tauri.conf.json`, `Cargo.toml` and `Cargo.lock`, then push a matching `v*` tag (or run
 `.github/workflows/release.yml` by hand). It builds a macOS DMG (Apple silicon and Intel), an unsigned Windows installer
-and the Linux beta (AppImage, .deb, .rpm, built on Ubuntu 24.04 because ONNX Runtime needs glibc 2.38) into a draft
+and the Linux beta (AppImage, .deb, .rpm, built on Ubuntu 24.04) into a draft
 GitHub release. Mac builds are signed and notarized only when the Apple secrets are set, and ad-hoc signed otherwise.
 The Linux leg may fail without stopping the release. Asset names carry no version (`Jarvis-macos-arm64.dmg`,
 `Jarvis-windows-x64-setup.exe`, ...) because the one-line installers `get.sh` (macOS, Linux) and `get.ps1` (Windows,

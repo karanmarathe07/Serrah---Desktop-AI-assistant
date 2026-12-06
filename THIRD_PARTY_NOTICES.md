@@ -12,9 +12,9 @@ Roamies is licensed under [AGPL-3.0](LICENSE). It builds on the components below
 | Claude Code | downloaded at sign-in with Claude, not bundled | Anthropic's terms |
 | [Doto](https://github.com/oliverlalan/Doto), [Martian Mono](https://github.com/evilmartians/mono) and [Readex Pro](https://github.com/ThomasJockin/readexpro) (its Arabic letters, for replies in Arabic) fonts | text in the app | SIL Open Font License 1.1, texts in `showcase/onboarding/fonts/` |
 | [Natural Earth](https://www.naturalearthdata.com) 1:110m countries | country outlines for map cards (`showcase/jarvis/world.js`) and their names (`showcase/tauri/sidecar/countries.mjs`) | Public domain |
-| [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), [ONNX export by istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) | Windows speech model, downloaded at setup, not bundled | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [Qwen3-ASR 0.6B GGUF](https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf) | Windows and Linux speech model, downloaded at setup, not bundled | Model license in its repository |
 | Microsoft Visual C++ runtime (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) | installed beside the Windows helpers, which need it | Microsoft Visual Studio redistributable code terms |
-| [parakeet-rs](https://github.com/altunenes/parakeet-rs) 0.4.3 | runs the speech model in the Windows voice helper | MIT OR Apache-2.0 |
+| [transcribe-cpp](https://github.com/handy-computer/transcribe.cpp) 0.5.2 | runs the speech model in the Windows and Linux voice helper | MIT |
 
 ## Full dependency list
 

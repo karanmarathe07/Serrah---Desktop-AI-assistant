@@ -40,7 +40,7 @@ assert.ok(hasHotkeys('darwin') && hasHotkeys('win32') && hasHotkeys('linux', 'x1
 // Voice: Linux has it, with the same downloaded model as Windows.
 assert.ok(hasVoice('darwin') && hasVoice('win32') && hasVoice('linux') && !hasVoice('freebsd'));
 assert.ok(!needsVoiceModel('darwin') && needsVoiceModel('win32') && needsVoiceModel('linux'));
-// The wake word (#97): Apple's speech on macOS, the Parakeet helper on Windows and Linux.
+// The wake word (#97): Apple's speech on macOS, the Qwen3-ASR helper on Windows and Linux.
 assert.ok(hasWakeWord('darwin') && hasWakeWord('win32') && hasWakeWord('linux') && !hasWakeWord('freebsd'));
 // No hands helper on Linux yet: nothing reads or works other apps, no area snap, no circling.
 assert.ok(!hasHands('linux', '') && !canSnap('linux', '') && !canCircle('linux'));

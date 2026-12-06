@@ -1,20 +1,19 @@
-// The speech model for voice on Windows and Linux: NVIDIA Parakeet TDT 0.6B v3, int8 ONNX export (CC-BY-4.0,
-// huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), pinned to one commit and checked by SHA-256.
+// The speech model for voice on Windows and Linux: Qwen3-ASR 0.6B Q8_0 GGUF,
+// pinned to one commit and checked by SHA-256.
 // Downloaded once into the user's local app data; interrupted downloads resume where they stopped.
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { dataPaths } from './datadir.mjs';
 
 export const MODEL = {
-  id: 'parakeet-tdt-0.6b-v3-int8',
-  base: 'https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/',
+  id: 'qwen3-asr-0.6b-q8_0',
+  base: 'https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/resolve/7e7c69a577fa2725dfedbe34b5e999336e30a19b/',
   files: [
-    { name: 'encoder-model.int8.onnx', size: 652183999, sha256: '6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09' },
-    { name: 'decoder_joint-model.int8.onnx', size: 18202004, sha256: 'eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70' },
-    { name: 'vocab.txt', size: 93939, sha256: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d' },
+    { name: 'Qwen3-ASR-0.6B-Q8_0.gguf', size: 850423456, sha256: 'f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8' },
   ],
 };
 
@@ -43,6 +42,52 @@ async function sha256(file) {
 }
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
+
+/** A complete model already on this computer, without copying or changing it. */
+export function localModel(model = MODEL) {
+  const file = model.files.length === 1 ? model.files[0] : null;
+  if (!file) return null;
+  const candidates = [
+    process.env.JARVIS_VOICE_MODEL_FILE,
+    path.join(modelDir(model), file.name),
+    path.join(os.homedir(), 'Downloads', file.name),
+    path.join(os.homedir(), 'Desktop', file.name),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      if (path.basename(candidate) === file.name && statSync(candidate).isFile() && statSync(candidate).size === file.size) return candidate;
+    } catch {}
+  }
+  return null;
+}
+
+/** Bring a checked local GGUF into Jarvis's cache, linking when both paths share a volume. */
+export async function importModel(dir, from, { model = MODEL } = {}) {
+  const file = model.files.length === 1 ? model.files[0] : null;
+  if (!file || path.basename(from) !== file.name) throw fail('model', 'That is not the expected voice model.');
+  let source;
+  try { source = await fs.stat(from); } catch { throw fail('model', 'The voice model file is missing.'); }
+  if (!source.isFile() || source.size !== file.size || await sha256(from) !== file.sha256) throw fail('checksum', "The voice model didn't match its checksum.");
+  await fs.mkdir(dir, { recursive: true });
+  const destination = path.join(dir, file.name);
+  try {
+    const existing = await fs.stat(destination);
+    if (existing.size !== file.size || await sha256(destination) !== file.sha256) await fs.rm(destination, { force: true });
+  } catch {}
+  if (!existsSync(destination)) {
+    try { await fs.link(from, destination); }
+    catch (e) {
+      if (e.code !== 'EXDEV') throw e;
+      await fs.copyFile(from, destination);
+    }
+  }
+  if ((await fs.stat(destination)).size !== file.size || await sha256(destination) !== file.sha256) {
+    await fs.rm(destination, { force: true });
+    throw fail('checksum', "The imported voice model didn't match its checksum.");
+  }
+  await fs.writeFile(path.join(dir, READY), JSON.stringify({ id: model.id, at: new Date().toISOString() }));
+  return destination;
+}
 
 /**
  * Fetches every missing file, verifies it and writes the ready marker.

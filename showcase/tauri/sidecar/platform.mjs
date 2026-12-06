@@ -76,13 +76,13 @@ export function cleanMics(m) {
   return { list, auto: String(m?.auto || m?.default || '').slice(0, 300) };
 }
 
-/** Voice in: Apple's speech on macOS, Parakeet on the PC on Windows and Linux. */
+/** Voice in: Apple's speech on macOS, Qwen3-ASR on the PC on Windows and Linux. */
 export const hasVoice = (platform) => platform === 'darwin' || platform === 'win32' || platform === 'linux';
 
-/** The speech model has to be downloaded first (Parakeet): Windows and Linux. */
+/** The speech model has to be downloaded first (Qwen3-ASR): Windows and Linux. */
 export const needsVoiceModel = (platform) => platform === 'win32' || platform === 'linux';
 
-/** The wake word ("Hey Jarvis"): Apple's speech on macOS, the Parakeet helper on Windows and Linux. */
+/** The wake word ("Hey Jarvis"): Apple's speech on macOS, the Qwen3-ASR helper on Windows and Linux. */
 export const hasWakeWord = (platform) => platform === 'darwin' || needsVoiceModel(platform);
 
 /** Whether the hands helper's tools are on: always on macOS (they explain what's missing), elsewhere when the

@@ -116,7 +116,7 @@ const CASES = [
   ['update', 'Permission denied (os error 13)', 'x', "I couldn't replace the app. Reinstall it from GitHub."],
   ['update', 'No space left on device (os error 28)', 'x', 'Not enough disk space for the update. Free some up.'],
   ['hearing', 'The network connection was lost.', 'x', 'Speech recognition needs the internet. Try again.'],
-  ['hearing', 'Load model from parakeet.onnx failed', 'x', "My voice model didn't load. Restart Jarvis."],
+  ['hearing', 'Load model from Qwen3-ASR-0.6B-Q8_0.gguf failed', 'x', "My voice model didn't load. Restart Jarvis."],
   ['screen', new Error('Screen Recording permission is off'), 'x', 'I need Screen Recording permission for that.'],
   ['screen', new Error("Jarvis didn't answer in time."), 'x', 'The screenshot took too long. Try again.'],
   ['diagnostics', Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }), 'x', 'Not enough disk space for the diagnostics file.'],

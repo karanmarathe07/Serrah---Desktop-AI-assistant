@@ -1,4 +1,4 @@
-// Voice helper (macOS: Apple speech; Windows: Parakeet on the PC) and the global shortcuts.
+// Voice helper (macOS: Apple speech; Windows: Qwen3-ASR on the PC) and the global shortcuts.
 
 use super::*;
 use std::cell::RefCell;

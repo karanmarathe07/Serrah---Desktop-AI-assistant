@@ -1,7 +1,7 @@
 // Voice helper for Jarvis on Windows and Linux: the twin of voice/main.swift, with the same JSON lines in and out.
 // Watches the talk chord (GetAsyncKeyState on Windows, the X server on Linux X11 sessions; neither needs a
 // permission), records the default microphone and
-// transcribes on this PC with NVIDIA Parakeet TDT 0.6B v3 (int8 ONNX via parakeet-rs). Parakeet isn't a
+// transcribes on this PC with Qwen3-ASR 0.6B (Q8_0 GGUF via transcribe.cpp). Qwen3-ASR isn't a
 // streaming model, so live text comes from re-reading the take about once a second.
 // Hold the chord = push-to-talk (release sends). Quick tap = hands-free (ends on a pause or another tap).
 // While the chord is held, moving the cursor round something circles it (ink.rs); the circled area goes out with
@@ -24,14 +24,14 @@ mod keys;
 mod wake;
 
 use audio::{MicError, Sink, Source};
-use parakeet_rs::{ExecutionConfig, ParakeetTDT, Transcriber};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::thread;
 use std::time::{Duration, Instant};
+use transcribe_cpp::{Model, RunOptions, Session, SessionOptions};
 
 pub const RATE: u32 = 16_000;
 
@@ -69,28 +69,42 @@ struct Job {
     wake: bool,
 }
 
-fn model_present(dir: &Path) -> bool {
-    dir.join("vocab.txt").is_file() && dir.join("encoder-model.int8.onnx").is_file() && dir.join("decoder_joint-model.int8.onnx").is_file()
+fn model_file(path: &Path) -> Option<PathBuf> {
+    if path.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("gguf")) {
+        return Some(path.to_owned());
+    }
+    if path.is_dir() {
+        return std::fs::read_dir(path).ok()?.filter_map(Result::ok).map(|entry| entry.path())
+            .find(|file| file.is_file() && file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("gguf")));
+    }
+    None
 }
 
-fn load_model(dir: &Path) -> Result<ParakeetTDT, String> {
+struct Asr {
+    // Session references the loaded model internally; keeping this handle makes that lifetime explicit.
+    _model: Model,
+    session: Session,
+}
+
+fn load_model(path: &Path) -> Result<Asr, String> {
+    static BACKENDS: Once = Once::new();
+    BACKENDS.call_once(|| transcribe_cpp::init_backends_default().expect("initialize transcribe backends"));
     // Half the cores: quick enough to read a minute of speech in a second or two, without starving the PC.
     let threads = thread::available_parallelism().map(|n| n.get() / 2).unwrap_or(2).clamp(1, 8);
     let t0 = Instant::now();
-    let env = parakeet_rs::ort::init().with_name("jarvis-voice").build().map_err(|e| e.to_string())?;
-    let config = ExecutionConfig::new().with_environment(env).with_intra_threads(threads);
-    let mut asr = ParakeetTDT::from_pretrained(dir, Some(config)).map_err(|e| e.to_string())?;
-    // One short warm-up run, so the first real request doesn't pay for ONNX Runtime's setup.
-    let _ = asr.transcribe_samples(vec![0.0; RATE as usize / 2], RATE, 1, None);
+    let model = Model::load(path).map_err(|e| e.to_string())?;
+    let mut session = model.session_with(&SessionOptions { n_threads: threads as i32, ..Default::default() }).map_err(|e| e.to_string())?;
+    // One short warm-up run, so the first real request doesn't pay for the engine's setup.
+    let _ = session.run(&vec![0.0; RATE as usize / 2], &RunOptions::default());
     log(&format!("model ready in {:.1}s ({threads} threads)", t0.elapsed().as_secs_f64()));
-    Ok(asr)
+    Ok(Asr { _model: model, session })
 }
 
-fn transcribe(asr: &mut ParakeetTDT, audio: Vec<f32>) -> String {
+fn transcribe(asr: &mut Asr, audio: Vec<f32>) -> String {
     if audio.len() < RATE as usize / 5 {
         return String::new();
     }
-    match asr.transcribe_samples(audio, RATE, 1, None) {
+    match asr.session.run(&audio, &RunOptions::default()) {
         Ok(r) => r.text.split_whitespace().collect::<Vec<_>>().join(" "),
         Err(e) => {
             log(&format!("transcribe: {e}"));
@@ -147,9 +161,9 @@ const PAUSE_ENDS: f64 = 1.5;
 const MAX_SESSION: f64 = 60.0;
 // Keep the mic open a moment after release so a word said while letting go isn't clipped.
 const TAIL: f64 = 0.3;
-const FINAL_TIMEOUT: f64 = 30.0;
+const FINAL_TIMEOUT: f64 = 45.0;
 const READ_EVERY: f64 = 0.8;
-// Parakeet makes up words ("Thank you.") from silence, so a take is only read once the mic heard a voice:
+// The ASR model can make up words ("Thank you.") from silence, so a take is only read once the mic heard a voice:
 // about -49 dBFS, above room noise and below quiet speech.
 const SPEECH_LEVEL: f64 = 0.15;
 // Hands-free, a take also ends once this much more sound came in without new words: steady noise or a voice in the
@@ -897,8 +911,8 @@ fn main() {
     }
 
     if let Some(wav) = arg(&args, "--transcribe") {
-        let dir = model.expect("--transcribe needs --model <dir>");
-        let mut asr = load_model(&dir).unwrap_or_else(|e| panic!("model: {e}"));
+        let path = model.and_then(|p| model_file(&p)).expect("--transcribe needs --model <gguf or directory>");
+        let mut asr = load_model(&path).unwrap_or_else(|e| panic!("model: {e}"));
         let (samples, rate) = audio::read_wav(Path::new(&wav)).unwrap_or_else(|e| panic!("{wav}: {e}"));
         let t0 = Instant::now();
         let text = transcribe(&mut asr, samples.clone());
@@ -908,8 +922,8 @@ fn main() {
 
     let (tx, rx): (Sender<Ev>, Receiver<Ev>) = mpsc::channel();
     let (engine, engine_thread) = match &model {
-        Some(dir) if model_present(dir) => {
-            let (jobs, handle) = spawn_engine(dir.clone(), tx.clone());
+        Some(path) if model_file(path).is_some() => {
+            let (jobs, handle) = spawn_engine(model_file(path).expect("checked above"), tx.clone());
             (Some(jobs), Some(handle))
         }
         _ => {
@@ -935,7 +949,7 @@ fn main() {
         let _ = stdin_tx.send(Ev::StdinClosed);
     });
 
-    emit(json!({ "type": "ready", "engine": "parakeet", "model": voice.engine.is_some() }));
+    emit(json!({ "type": "ready", "engine": "qwen3-asr", "model": voice.engine.is_some() }));
     loop {
         let quit = match rx.recv_timeout(Duration::from_millis(16)) {
             Ok(ev) => {
@@ -953,7 +967,7 @@ fn main() {
         }
         voice.tick();
     }
-    // Let the engine thread finish (a model still loading included) before exiting: tearing ONNX Runtime
+    // Let the engine thread finish (a model still loading included) before exiting: tearing transcribe.cpp
     // down under it crashes.
     drop(voice);
     if let Some(h) = engine_thread {
@@ -1089,7 +1103,7 @@ mod tests {
         v.toggle();
         v.tail_until = Some(0.0);
         v.tick();
-        assert!(jobs.try_recv().is_err(), "silence isn't read (Parakeet makes words up from it)");
+        assert!(jobs.try_recv().is_err(), "silence isn't read (the ASR model makes words up from it)");
         assert_eq!(v.phase, Phase::Idle);
         let _ = std::fs::remove_file(wav);
     }

@@ -33,7 +33,7 @@ const full = {
   'sidekick/memory.json': memory, 'sidekick/memory.json.bak': memory, 'sidekick/usage.jsonl': '{"t":1}\n',
   'sidekick/sessions/20261118-101010-abcdef.json': '{"messages":[]}', 'sidekick/logs/2026-11-18.log': 'a line\n',
   'sidekick/beats/tour.json': '{}', 'sidekick/jobs.json': '[]', 'sidekick/.DS_Store': 'x', 'sidekick/memory.json.1.tmp': 'half',
-  'sidekick/models/parakeet/vocab.txt': 'words',
+  'sidekick/models/qwen3-asr-0.6b-q8_0/model.gguf': 'words',
 };
 
 // A fresh install: nothing old, nothing moved, the new place.
@@ -58,7 +58,7 @@ const full = {
     assert.equal(fs.readFileSync(path.join(D, rel), 'utf8'), full[`sidekick/${rel}`], rel);
   }
   assert.ok(!fs.existsSync(path.join(D, '.DS_Store')) && !fs.existsSync(path.join(D, 'memory.json.1.tmp')), 'junk stays behind');
-  assert.equal(fs.readFileSync(path.join(D, 'models', 'parakeet', 'vocab.txt'), 'utf8'), 'words', 'the speech model comes across');
+  assert.equal(fs.readFileSync(path.join(D, 'models', 'qwen3-asr-0.6b-q8_0', 'model.gguf'), 'utf8'), 'words', 'the speech model comes across');
   assert.ok(!fs.existsSync(path.join(t.old, 'sidekick', 'models')), 'renamed, not copied');
   assert.equal(fs.readFileSync(path.join(t.old, 'sidekick', 'memory.json'), 'utf8'), memory, 'the old copy is kept');
   assert.equal(fs.readFileSync(path.join(t.old, 'sidekick.json'), 'utf8'), settings);

@@ -17,7 +17,7 @@ export const FISH_CHOICES = [
   { id: 's2.1-pro', name: 'S2.1 Pro', perM: 15 },
 ];
 // Jarvis's own voice (the default look); JARVIS's is in sidekick.mjs LOOKS.
-export const DEFAULT_VOICE = '2680da81de8348a68e1f4dbaa79272f1';
+export const DEFAULT_VOICE = '7a66d7be671445d09f31fadea09c094f';
 export const RATE = 44100;
 
 // The voice's settings: balanced latency measured as fast as "low" (~0.4 s) with better quality. Loudness isn't

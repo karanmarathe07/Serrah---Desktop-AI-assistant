@@ -40,7 +40,7 @@ import { cancelHighlightOpen, createLiveCall, lookAtArea, openForHighlight } fro
 import { listenThenAsk } from './areaask.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
-import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
+import { downloadModel, importModel, isReady, localModel, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
 import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
@@ -220,7 +220,7 @@ const LOOK_STYLE = {
 // historically named "ultren" in the UI; its persona id uses the canonical name.
 const personaForLook = () => ({ jarvis: 'jarvis', ultren: 'ultron' })[config.look] ?? null;
 const VOICE_OK = hasVoice(process.platform);
-// Windows and Linux have no on-device speech API apps can use, so voice there runs Parakeet on the PC. Its model
+// Windows and Linux have no on-device speech API apps can use, so voice there runs Qwen3-ASR on the PC. Its model
 // is downloaded once: from the setup guide, or the first time voice is used.
 const NEEDS_MODEL = needsVoiceModel(process.platform);
 const WAKE_OK = hasWakeWord(process.platform);
@@ -2561,7 +2561,13 @@ async function getVoiceModel() {
   logLine('voice_model', { phase: 'start', dir: MODEL_DIR });
   modelUpdate(true);
   try {
-    await downloadModel(MODEL_DIR, { onProgress: ({ done, total }) => { voiceModel.done = done; voiceModel.total = total; modelUpdate(false); } });
+    const local = localModel();
+    if (local) {
+      await importModel(MODEL_DIR, local);
+      logLine('voice_model', { phase: 'imported', from: local });
+    } else {
+      await downloadModel(MODEL_DIR, { onProgress: ({ done, total }) => { voiceModel.done = done; voiceModel.total = total; modelUpdate(false); } });
+    }
     voiceModel.status = 'ready';
     logLine('voice_model', { phase: 'ready' });
     voiceConfig();
@@ -3398,6 +3404,8 @@ midnightClean();
 setTimeout(() => checkUpdates(), 20_000);
 setInterval(() => checkUpdates(), 6 * 3600_000);
 voiceConfig();
+// A model the person already downloaded belongs to them; adopt it before ever offering a network download.
+if (NEEDS_MODEL && config.voice && !voiceReady() && localModel()) getVoiceModel();
 refreshCodex(); // the crew's Codex slots count only once the CLI is checked, so check now, not just when the panel opens
 // First run (or setup never finished): open the guide.
 // v2 added the "Control apps" (Accessibility) permission: people who finished setup before that

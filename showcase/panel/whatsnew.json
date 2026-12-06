@@ -1,6 +1,13 @@
 {
   "updates": [
     {
+      "version": "0.2.13",
+      "date": "2026-12-06",
+      "items": [
+        { "kind": "improved", "title": "Sharper PC listening", "text": "Windows and Linux voice now uses Qwen3-ASR, and can adopt its GGUF from Downloads." }
+      ]
+    },
+    {
       "version": "0.2.12",
       "date": "2026-11-27",
       "items": [

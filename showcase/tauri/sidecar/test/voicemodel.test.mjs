@@ -5,13 +5,13 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { downloadModel, isReady, totalBytes } from '../voicemodel.mjs';
+import { downloadModel, importModel, isReady, localModel, totalBytes } from '../voicemodel.mjs';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-model-test-'));
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const A = Buffer.alloc(300_000, 7), B = Buffer.from('hello vocab\n');
-const files = { 'enc.onnx': A, 'vocab.txt': B };
+const files = { 'test.gguf': A, 'vocab.txt': B };
 let requests = [], cutAfter = null, corrupt = false;
 const server = http.createServer((req, res) => {
   const body = files[req.url.slice(1)];
@@ -31,6 +31,18 @@ const model = {
 };
 const opts = { model, retryDelay: 1 };
 
+// An existing exact GGUF is found from the explicit path and safely adopted into the cache.
+const local = path.join(TMP, 'Qwen3-ASR-0.6B-Q8_0.gguf');
+fs.writeFileSync(local, A);
+const localTestModel = { id: 'local-test', files: [{ name: path.basename(local), size: A.length, sha256: sha(A) }] };
+process.env.JARVIS_VOICE_MODEL_FILE = local;
+assert.equal(localModel(localTestModel), local);
+const imported = path.join(TMP, 'imported');
+await importModel(imported, local, { model: localTestModel });
+assert.equal(isReady(imported, localTestModel), true);
+assert.deepEqual(fs.readFileSync(path.join(imported, path.basename(local))), A);
+delete process.env.JARVIS_VOICE_MODEL_FILE;
+
 // A first try that drops mid-file resumes with a Range request, then everything verifies.
 const dir = path.join(TMP, 'a');
 assert.equal(isReady(dir, model), false);
@@ -38,8 +50,8 @@ cutAfter = 100_000;
 const seen = [];
 await downloadModel(dir, { ...opts, onProgress: (p) => seen.push(p) });
 assert.equal(isReady(dir, model), true);
-assert.deepEqual(fs.readFileSync(path.join(dir, 'enc.onnx')), A);
-assert.ok(requests.some((r) => r.url === '/enc.onnx' && r.range === 'bytes=100000-'), 'resumed from where it stopped');
+assert.deepEqual(fs.readFileSync(path.join(dir, 'test.gguf')), A);
+assert.ok(requests.some((r) => r.url === '/test.gguf' && r.range === 'bytes=100000-'), 'resumed from where it stopped');
 assert.deepEqual(seen.at(-1), { done: totalBytes(model), total: totalBytes(model) });
 assert.ok(seen.every((p) => p.done <= p.total), 'progress never overshoots');
 assert.equal(fs.readdirSync(dir).some((f) => f.endsWith('.part')), false, 'no leftovers');
@@ -52,18 +64,18 @@ assert.equal(requests.length, 0);
 // A part file left by a quit app is picked up.
 const dir2 = path.join(TMP, 'b');
 fs.mkdirSync(dir2);
-fs.writeFileSync(path.join(dir2, 'enc.onnx.part'), A.subarray(0, 250_000));
+fs.writeFileSync(path.join(dir2, 'test.gguf.part'), A.subarray(0, 250_000));
 requests = [];
 await downloadModel(dir2, opts);
 assert.equal(isReady(dir2, model), true);
-assert.equal(requests.find((r) => r.url === '/enc.onnx').range, 'bytes=250000-');
+assert.equal(requests.find((r) => r.url === '/test.gguf').range, 'bytes=250000-');
 
 // Bad bytes never become a ready model.
 const dir3 = path.join(TMP, 'c');
 corrupt = true;
 await assert.rejects(downloadModel(dir3, { ...opts, retries: 0 }), (e) => e.code === 'checksum');
 assert.equal(isReady(dir3, model), false);
-assert.equal(fs.existsSync(path.join(dir3, 'enc.onnx')), false);
+assert.equal(fs.existsSync(path.join(dir3, 'test.gguf')), false);
 corrupt = false;
 
 // A wrong id in the marker or a truncated file means not ready.

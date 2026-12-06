@@ -1,4 +1,4 @@
-// The wake word end to end (#97): spoken lines go through the real helper and Parakeet model, each recording standing
+// The wake word end to end (#97): spoken lines go through the real helper and Qwen3-ASR model, each recording standing
 // in for the microphone. "Hey Jarvis, what time is it?" has to start a take by itself and send only the request;
 // other talk must not wake it. Needs the speech model and a voice to say the lines, so it's run by hand:
 //   JARVIS_VOICE_MODEL=<model dir> cargo test --features e2e --test wake_e2e -- --ignored --nocapture
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 /// None when there's no model or recording here (the test is skipped).
 fn hear(env: &str, line: &str, wait: Duration) -> Option<(bool, Vec<String>)> {
     let Ok(model) = std::env::var("JARVIS_VOICE_MODEL") else {
-        eprintln!("skipped: set JARVIS_VOICE_MODEL to the Parakeet model folder");
+        eprintln!("skipped: set JARVIS_VOICE_MODEL to the Qwen3-ASR GGUF file or its folder");
         return None;
     };
     let dir = std::env::temp_dir().join(format!("jarvis-wake-e2e-{}-{env}", std::process::id()));
