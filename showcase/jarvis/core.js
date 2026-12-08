@@ -482,6 +482,10 @@
   // Text in a right-to-left script (Hebrew, Arabic, Syriac, Thaana, N'Ko and their presentation forms, #69).
   const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
   R.rtl = (s) => RTL.test(String(s ?? ''));
+  // Devanagari (Hindi, Marathi, Nepali and the rest). It reads left to right, but its letters and their marks are one
+  // shape, so a line of it is drawn whole for the shaper to join up (agent.js), never letter by letter.
+  const DEVA = /[\u0900-\u097F\u1CD0-\u1CFF\uA8E0-\uA8FF]/;
+  R.deva = (s) => DEVA.test(String(s ?? ''));
   // A canvas font for right-to-left text: the Arabic font first, so its own narrow space is used between Arabic words
   // (Martian Mono's space is a whole monospace cell). Other text keeps the font it was given.
   R.rtlFont = (s, font) => (R.rtl(s) ? String(font).replace('"Martian Mono"', '"Jarvis Arabic RTL", "Martian Mono"') : font);

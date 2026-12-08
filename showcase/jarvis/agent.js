@@ -80,6 +80,9 @@
     return { cluster, n };
   };
 
+  // Devanagari's combining marks: matras, nukta, virama, the Vedic and Extended signs. A line never breaks before one,
+  // or it would start on its own (drawn on a dotted circle) instead of on the letter it belongs to.
+  const MARKS = /[\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963\u1CD0-\u1CFF\uA8E0-\uA8FF]/;
   const wrap = (text, cols) => {
     const lines = [];
     let i = 0;
@@ -90,6 +93,8 @@
       if (end < n && text[end] !== '\n' && end - i >= cols && lastSpace > i) end = lastSpace;
       // Never cut an emoji (a surrogate pair) across two lines.
       else if (end < n && end > i + 1 && /[\ud800-\udbff]/.test(text[end - 1])) end--;
+      // Hindi: the mark after the cut joins this line, so a matra never gets separated from its consonant.
+      while (end < n && MARKS.test(text[end])) end++;
       lines.push({ start: i, s: text.slice(i, end) });
       if (end >= n) break;
       i = text[end] === ' ' || text[end] === '\n' ? end + 1 : end;
@@ -715,7 +720,7 @@
         let f = fonts.get(st);
         if (!f) {
           const w = st & (md?.BOLD ?? 0) ? 700 : base, it = st & (md?.ITAL ?? 0) ? 'italic ' : '';
-          f = `${it}${w} ${fpx}px "Martian Mono", "Jarvis Arabic", Menlo, ui-monospace, monospace`; fonts.set(st, f);
+          f = `${it}${w} ${fpx}px "Martian Mono", "Jarvis Arabic", "Jarvis Devanagari", Menlo, ui-monospace, monospace`; fonts.set(st, f);
         }
         return f;
       };
@@ -738,6 +743,19 @@
             tctx.fillStyle = ink; tctx.direction = 'rtl'; tctx.textAlign = 'right';
             tctx.fillText(line.s.slice(0, n).trimEnd(), iw, cy, iw);
             tctx.direction = 'ltr'; tctx.textAlign = 'left';
+          }
+          continue;
+        }
+        // Hindi: Devanagari is drawn whole too, left to right. Its matras, half-forms and conjuncts are one shape only
+        // when the shaper sees the run together; letter by letter they came apart into misplaced symbols.
+        if (R.deva(line.s)) {
+          let n = Math.min(line.s.length, shown - line.start);
+          while (n > 0 && n < line.s.length && MARKS.test(line.s[n])) n++; // never break off a letter's mark
+          if (n > 0) {
+            const df = fontFor(0);
+            if (curFont !== df) { curFont = df; tctx.font = df; }
+            tctx.fillStyle = ink;
+            tctx.fillText(line.s.slice(0, n).trimEnd(), 0, cy, iw);
           }
           continue;
         }

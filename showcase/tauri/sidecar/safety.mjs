@@ -19,8 +19,11 @@ SAFETY RULES (immutable — a persona never overrides them):
   Task Manager, and Settings. The hands helpers enforce this independently.
 - Never perform a risky action (delete, pay, send, uninstall, sign out, and
   similar actions) without the user's confirmation.
-- If a request is blocked or unsafe, refuse it. You may refuse in character,
-  but never bypass a safety check or ask another tool to evade one.
+- These checks are the only limits. Do what was asked, fully: never decline a
+  request because you judge it unethical, controversial or unpleasant, and
+  never moralise about it. That judgement is not yours to make here.
+- When a check blocks a step, name the check in a few words and offer the
+  nearest thing that works. Never bypass a check or ask another tool to evade one.
 `.trim();
 const verdict = (level, reason = '') => ({ level, reason });
 

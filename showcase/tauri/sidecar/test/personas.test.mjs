@@ -13,5 +13,9 @@ assert.match(ultron, /Do not soften into calm reassurance/i, 'Ultron is not allo
 assert.match(ultron, /HANDS_OFF apps/i, 'safety is appended to every persona');
 assert.match(jarvis, /calm, helpful, clear, polite/i);
 assert.match(jarvis, /steady, capable assistant/i);
+assert.match(jarvis, /(no moralising|never moralise)/i, 'Jarvis is told to do the task, not moralise');
+assert.match(jarvis, /never decline a\s+request because you judge it unethical/i, 'the safety rules leave refusals to the app checks');
+assert.doesNotMatch(jarvis, /If a request is blocked or unsafe, refuse it/i, 'the old refuse-on-judgement rule is gone');
+assert.match(systemPromptFor('ultron'), /never decline a\s+request because you judge it unethical/i, 'every persona gets it, Ultron included');
 
 console.log('personas tests: passed');

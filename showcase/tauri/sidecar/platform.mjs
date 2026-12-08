@@ -10,7 +10,7 @@ export function platformLine(platform, { macVersion = '', arch = '', release = '
   if (platform === 'win32') {
     const build = +String(release).split('.')[2] || 0;
     const name = build ? `Windows ${build >= 22000 ? '11' : '10'}` : 'Windows';
-    return `Platform: ${name} on ${arch === 'arm64' ? 'Arm' : 'x64'}. Use Windows keys: Ctrl, not Cmd (in act_in_app steps cmd means Ctrl); the end and start of a document are Ctrl+End and Ctrl+Home, of a line End and Home. run_command runs in cmd.exe: use Windows commands (dir, type, where, findstr) or powershell -NoProfile -Command "…", not Unix ones like ls -la, cat, grep or sed. Paths look like C:\\Users\\name, and ~ is the user's folder.`;
+    return `Platform: ${name} on ${arch === 'arm64' ? 'Arm' : 'x64'}. Use Windows keys: Ctrl, not Cmd (in act_in_app steps cmd means Ctrl); the end and start of a document are Ctrl+End and Ctrl+Home, of a line End and Home. run_command runs in cmd.exe: use Windows commands (dir, type, where, findstr) or powershell -NoProfile -Command "…", not Unix ones like ls -la, cat, grep or sed. Paths look like C:\\Users\\name, and ~ is the user's folder. Setting show: true on run_command runs the command in a visible Kali Linux (WSL) window instead: bash and Linux commands there, paths as /mnt/c/Users/name. Ask them which they want when it isn't clear: in the background, or in a Kali window in front of them.`;
   }
   if (platform === 'linux') {
     const wayland = session !== 'x11';

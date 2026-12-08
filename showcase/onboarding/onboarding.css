@@ -25,6 +25,15 @@
   unicode-range: U+0020-0021, U+0028-0029, U+002C-002E, U+003A-003B, U+003F, U+00A0, U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+2010-2011, U+204F;
 }
 @font-face {
+  font-family: "Jarvis Devanagari";
+  src: url("fonts/noto-sans-devanagari.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62.5% 100%;
+  font-display: swap;
+  /* Devanagari's letters, marks and joiners only: the Latin side of every stack stays Martian Mono. */
+  unicode-range: U+0900-097F, U+A8E0-A8FF, U+1CD0-1CFF, U+200C-200D, U+20B9, U+25CC;
+}
+@font-face {
   font-family: "Martian Mono";
   src: url("fonts/martian-mono.woff2") format("woff2");
   font-weight: 100 800;
@@ -48,7 +57,7 @@
   --danger: #ffb4a8;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --display: "Doto", ui-monospace, monospace;
-  --mono: "Martian Mono", "Jarvis Arabic", ui-monospace, "SF Mono", Menlo, monospace;
+  --mono: "Martian Mono", "Jarvis Arabic", "Jarvis Devanagari", ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }

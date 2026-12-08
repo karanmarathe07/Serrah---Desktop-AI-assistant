@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { runInKaliWindow } from './kaliterm.mjs';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
 import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
@@ -1011,15 +1012,22 @@ A drawing stays until the user clears it or the window changes; your next drawin
       },
     },
     {
-      name: 'run_command', description: `Run a shell command in ${where} (in the user's second brain instead, when one is set) and return its output. Use it for what the other tools can't do (counting, sorting, wc, mdfind, git, moving or copying); to open a file, folder, app or link use the open tool, which needs no yes. Prefer write_file for creating or editing files (several files: one write_file call each, in the same turn); never edit with sed -i or tee, and never make files in a shell loop (for/while), which always needs a yes. A > redirect into a new file is fine; overwriting an existing file, and commands that change things, make the user confirm first, which is slow.`,
-      parameters: z.object({ command: z.string() }), executionMode: 'sequential', timeoutMs: 190_000, // up to 2 min to answer, then the 60 s run
-      execute: async ({ command }, ctx) => {
+      name: 'run_command', description: `Run a shell command in ${where} (in the user's second brain instead, when one is set) and return its output.${process.platform === 'win32' ? ' By default it runs hidden in cmd.exe. Pass show: true when they want to watch it happen — "in front of me", "show me", "open the Kali terminal", "let me see it": the command then runs in a visible Kali Linux (WSL) window, in bash with Linux commands and /mnt/c/Users/name paths, and its output still comes back here; the window stays open for them afterwards. If they have not said which they want and it is not obvious, ask them: in the background, or in a Kali window in front of them.' : ''} Use it for what the other tools can't do (counting, sorting, wc, mdfind, git, moving or copying); to open a file, folder, app or link use the open tool, which needs no yes. Prefer write_file for creating or editing files (several files: one write_file call each, in the same turn); never edit with sed -i or tee, and never make files in a shell loop (for/while), which always needs a yes. A > redirect into a new file is fine; overwriting an existing file, and commands that change things, make the user confirm first, which is slow.`,
+      parameters: z.object({ command: z.string(), show: z.boolean().optional() }), executionMode: 'sequential', timeoutMs: 190_000, // up to 2 min to answer, then the 60 s run
+      execute: async ({ command, show }, ctx) => {
         if (!allowActions()) throw new Error(actionsOff);
         const cwd = fileDir() || workdir;
         const v = classifyCommand(command, HOME, { exists: existsSync, cwd, own, readOnly: readOnly() });
         if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason} Don't try to get around this; tell ${userName} what you wanted to do instead.`);
         if (v.level === ASK && !(await confirm(`Run \`${command.length > 70 ? command.slice(0, 67) + '…' : command}\`?${v.reason ? ' ' + v.reason : ''}`, ctx))) {
           throw new Error(`${userName} said no, so the command didn't run.`);
+        }
+        // In front of them: a real Kali (WSL) window on Windows, with the output still coming back here.
+        if (show && process.platform === 'win32') {
+          const r = await runInKaliWindow(command, { cwd });
+          const out = clip((r.output || '(no output)').trim(), 12_000);
+          if (!r.finished) return `Still running in the Kali window (it stays open; I stopped waiting after 2 minutes and only have its output so far):\n${out}`;
+          return `${out}\n\n(ran in the Kali window)`;
         }
         const [sh, shArgs, shOpts] = shellFor(command);
         const r = await run(sh, shArgs, { ...shOpts, cwd, env: { ...process.env, ...GIT_SAFE } });
