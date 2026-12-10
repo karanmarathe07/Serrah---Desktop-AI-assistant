@@ -71,6 +71,8 @@ import { detailsText, explain } from './errors.mjs';
 import { aboutJarvis } from './about.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { approvalChoices, approvalResponse, createMcp, createMcpTools } from './mcp.mjs';
+import { createGoogleAccounts, createGoogleTools } from './google.mjs';
+import { emailBrief, localDay } from './emailbrief.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
@@ -894,6 +896,13 @@ tools.push(...createMcpTools({
   allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow,
   keyStore: MAC ? 'Keychain' : LINUX ? 'keyring' : 'Windows key store',
 }));
+// Google accounts share one OAuth client but never a token, MCP session, or account identity.
+// The manager reuses Serrah's OS-backed secret store and its browser opener.
+const google = createGoogleAccounts({
+  secrets, openUrl: (url) => openUrl(url), onElicit: approveMcpForm, log: (kind, data) => logLine(kind, data),
+  notify: ({ accountId, count }) => { const a = google.status().accounts.find((x) => x.id === accountId); if (a?.notifications?.enabled) say(`${count} new email${count === 1 ? '' : 's'} in ${a.nickname || a.email}.`, 'happy'); },
+});
+tools.push(...createGoogleTools({ google, ask, isYes, userName }));
 let requestNo = 0; // the request being answered (nextTurn), for holdAfterLaunch
 holdAfterLaunch(tools, () => requestNo);
 // Every call's outcome in the log and a stop for loops (loopguard.mjs), for Classic and Live alike.
@@ -2599,6 +2608,7 @@ function panelState() {
     facts: listFacts().slice().reverse().map((f) => ({ id: f.id, text: f.text })),
     jobs: listJobs().map(jobRow),
     connections: mcp.status(),
+    google: google.status(),
     skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description, readonly: !!k.readonly })), learnSkills: config.learnSkills !== false,
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     look: config.look ?? DEFAULT_LOOK, looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
@@ -2918,6 +2928,22 @@ async function onMenu(id, via) {
     panel();
     await done.catch((e) => { logLine('mcp_panel', { what, error: String(e?.message ?? e).slice(0, 160) }); if (what === 'login') say(`${name}'s sign-in didn't finish: ${e.message}`, 'concerned'); else panelNote(`${name}: ${e.message}`, true); });
     menu();
+  }
+  else if (id === 'google:configure') {
+    const clientId = await ask({ prompt: 'Google OAuth client ID (kept in your secure credential store).', placeholder: 'Client ID', mask: true });
+    if (!String(clientId ?? '').trim()) return;
+    const clientSecret = await ask({ prompt: 'Google OAuth client secret (kept in your secure credential store).', placeholder: 'Client secret', mask: true });
+    if (clientSecret == null) return;
+    await google.setClient({ clientId, clientSecret });
+    panelNote('Google OAuth client saved securely.'); panel();
+  }
+  else if (id === 'google:add') {
+    google.beginAuth().then((a) => { say(`${a.email} is connected to Google.`, 'happy'); panel(); }, (e) => { panelNote(`Google sign-in didn't finish: ${e.message}`, true); panel(); });
+  }
+  else if (/^google:(reconnect|remove|default|gmail-on|gmail-off|monitor-on|monitor-off):[a-f0-9]{32}$/i.test(id)) {
+    const [, what, accountId] = /^google:(reconnect|remove|default|gmail-on|gmail-off|monitor-on|monitor-off):([a-f0-9]{32})$/i.exec(id);
+    const done = what === 'remove' ? google.remove(accountId) : what === 'reconnect' ? google.beginAuth({ accountId }) : what === 'default' ? google.update(accountId, { default: true }) : what.startsWith('gmail') ? google.update(accountId, { gmail: what === 'gmail-on' }) : google.update(accountId, { monitoring: { enabled: what === 'monitor-on' } });
+    await done.then(() => panel(), (e) => { panelNote(`Google account: ${e.message}`, true); panel(); });
   }
   else if (id === 'askconnect') await typeToAsk({ value: 'Connect my ' });
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
@@ -3366,9 +3392,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   agents.stopAll();
   mcp.dispose();
   closeSpare();
+  const closing = Promise.all([closeBrowser().catch(() => {}), flushWrites().catch(() => {}), google.dispose().catch(() => {})]);
   // Both land before the exit (the 3 s cap is only for one of them hanging); a race of the two would exit on
   // whichever finished first and cut the other off.
-  Promise.race([Promise.all([closeBrowser().catch(() => {}), flushWrites().catch(() => {})]), new Promise((r) => setTimeout(r, 3000))]).finally(() => process.exit(0));
+  Promise.race([closing, new Promise((r) => setTimeout(r, 3000))]).finally(() => process.exit(0));
 });
 
 // Retired sign-ins (Claude from before Claude Code, the old ChatGPT, Kimi, Grok and Google ones) no longer work:
@@ -3466,6 +3493,18 @@ function scheduleJobs() {
   }, wait);
 }
 scheduleJobs();
+// The configured account addresses stay in local settings, not in source or model instructions.
+async function startupEmailBrief() {
+  const preference = readJson(path.join(STORE_DIR, 'email-brief.json'));
+  const emails = Array.isArray(preference?.accounts) ? preference.accounts.filter((v) => typeof v === 'string').slice(0, 10) : [];
+  const day = localDay();
+  if (!config.onboarded || !emails.length || config.emailBriefDay === day) return;
+  const rows = await emailBrief({ google, emails });
+  const beats = rows.map((row) => ({ say: '', marks: [{ kind: 'list', title: `Important email · ${row.email}`.slice(0, 60), items: row.error ? [`Could not check: ${row.error}`.slice(0, 120)] : row.threads.length ? [...row.threads.map((t) => `${t.sender ? `${t.sender} — ` : ''}${t.subject || '(no subject)'}${t.snippet ? `: ${t.snippet}` : ''}`.slice(0, 120)), ...(row.omitted ? ['Some messages were restricted by Google policy.'] : []), ...(row.nextPage ? ['More matching mail is available in Gmail.'] : [])] : ['No unread messages marked important.'] }] }));
+  await ink.show(beats, `email-brief-${day}`, { fade: 120 });
+  if (rows.every((row) => !row.error)) { config.emailBriefDay = day; await saveConfig(); }
+}
+setTimeout(() => startupEmailBrief().catch((e) => { logLine('email_brief_error', { error: String(e?.message ?? e).slice(0, 160) }); say('I could not complete your email briefing. Please try again.', 'concerned'); }), 10000).unref?.();
 // Saved connections come up a moment after launch, so their tools are ready when first asked for.
 if (mcp.status().some((s) => s.enabled)) setTimeout(() => mcp.ready().then(() => panel(), (e) => console.error('mcp', e)), 5000).unref?.();
 

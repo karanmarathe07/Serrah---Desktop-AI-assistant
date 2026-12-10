@@ -68,6 +68,29 @@
         const lv = 1 + lam * 1.6 + Math.max(0, band) * wavy * 1.4 + (z > 0.7 ? 0.4 : 0);
         put(px, py, clamp(Math.round(lv), 1, L - 1));
       }
+      // A subtle rotating orbital trace gives the holographic sphere more depth.
+      for (let i = 0; i < 36; i++) {
+        const a = (i / 36) * TAU + t * 0.2;
+        const px = Math.cos(a) * rad * 1.08, py = Math.sin(a) * rad * 0.34;
+        if (Math.sin(a) > -0.35 && i % 3 !== 0) put(cx + px, cy + py, 2);
+      }
+      // Nested broken rings and radial traces evoke the layered amber interface.
+      for (let ring = 0; ring < 3; ring++) {
+        const rr = rad * (0.34 + ring * 0.25);
+        for (let i = 0; i < 90; i++) {
+          const a = i * TAU / 90 + t * (ring % 2 ? -0.18 : 0.12);
+          if ((i + ring * 11) % (ring === 1 ? 17 : 23) < 4) continue;
+          const yy = Math.sin(a) * rr * (0.65 + ring * 0.11);
+          put(cx + Math.cos(a) * rr, cy + yy, ring === 0 ? 3 : 2);
+        }
+      }
+      for (let ray = 0; ray < 8; ray++) {
+        const a = ray * TAU / 8 + t * 0.08;
+        for (let d = 0.43; d < 0.94; d += 0.075) {
+          if ((Math.floor(d * 100) + ray) % 4 === 0) continue;
+          put(cx + Math.cos(a) * rad * d, cy + Math.sin(a) * rad * d * 0.72, ray % 3 ? 2 : 3);
+        }
+      }
       // The heart: a bright core that swells with the voice; it dims to a dot asleep and closes on a blink.
       const open = st.open, sleepy = st.sleepy > 0.5;
       const low = st.feel === 'sad' || st.feel === 'cry' || st.feel === 'tired'; // a sad voice: the heart shrinks

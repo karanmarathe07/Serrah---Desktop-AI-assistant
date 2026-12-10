@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { emailBrief } from '../emailbrief.mjs';
+const accounts = [{ id: 'one', email: 'one@example.test', services: { gmail: true } }, { id: 'two', email: 'two@example.test', services: { gmail: true } }, { id: 'other', email: 'other@example.test', services: { gmail: true } }];
+const calls = [];
+const google = { status: () => ({ accounts }), call: async (id, tool, args) => { calls.push({ id, tool, args }); if (id === 'two') throw new Error('approval needed'); return { content: JSON.stringify({ threads: [{ id: 't', subject: 'Important', sender: 'A', snippet: 'Hello' }] }) }; } };
+const rows = await emailBrief({ google, emails: ['one@example.test', 'two@example.test'] });
+assert.deepEqual(calls.map((v) => v.id), ['one', 'two']);
+assert.ok(calls.every((v) => v.tool === 'search_threads' && v.args.query === 'in:inbox is:important is:unread'));
+assert.equal(rows[0].threads[0].subject, 'Important');
+assert.match(rows[1].error, /approval needed/);
+console.log('email briefing tests: passed');

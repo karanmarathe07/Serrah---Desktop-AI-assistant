@@ -66,6 +66,8 @@ export function createSecrets({ platform = process.platform, hands = '', dataDir
 
   // Encrypted blobs (Windows) or, in test runs only, plain values: one JSON file, owner-only.
   const fileStore = (file, seal, unseal, kind) => {
+    let writes = Promise.resolve();
+    const mutate = (fn) => { const next = writes.then(async () => { const all = await read(); await fn(all); await write(all); }); writes = next.catch(() => {}); return next; };
     const read = async () => { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return {}; } };
     const write = async (all) => {
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -76,8 +78,8 @@ export function createSecrets({ platform = process.platform, hands = '', dataDir
     return {
       kind,
       async get(name) { check(name); const v = (await read())[name]; return v == null ? null : unseal(v); },
-      async set(name, value) { check(name); const all = await read(); all[name] = await seal(value); await write(all); },
-      async delete(name) { check(name); const all = await read(); if (name in all) { delete all[name]; await write(all); } },
+      async set(name, value) { check(name); await mutate(async (all) => { all[name] = await seal(value); }); },
+      async delete(name) { check(name); await mutate(async (all) => { delete all[name]; }); },
     };
   };
 

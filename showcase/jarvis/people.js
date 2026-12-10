@@ -130,27 +130,25 @@
         rows: ['...zsS', '.zshzS', '.zsszS', '.z00zS', '.zsszs', '..zsss', '...zss', '....hs', '.kCChs'],
       },
     },
-    // Peter: his front view, a tall white pill of a head with a dark visor slot and one glowing eye, grey flaps at its
-    // sides, hanging from a dark cabled neck. No mouth: the eye does the talking.
+    // Peter wears Spider-Man's mask: a webbed hood and large white lenses, with no visible mouth.
     glayos: {
       L: {
-        w: 29, cy: 14, fade: 3, eye: [0, 12], mouth: null, oneEye: true,
-        patch: [[18, 14, '3']],
+        w: 29, cy: 14, fade: 3, eye: [2, 10], mouth: null,
         rows: [
-          '............hHhHh..h.........', '............hHhHh..h.........', '............hHhHh.h..........', '............hHhHh.h..........', '...........zhhhhhz...........', '..........zsSSS',
-          '........zssSSSS', '....zz.zsssssss', '....zz.zsssssss', '....zz.zsssss11', '....z..zssss100', '.......zssss100',
-          '.......zssss100', '.......zssss100', '.......zssss100', '.......zssss100', '.......zssss100', '.......zssss100',
-          '.......zssss100', '.......zssss100', '.......zssss100', '.......zssss100', '.......zssss100', '.......zssss100',
-          '.......zsssss11', '.......zsssssss', '.......zsssssss', '........zssssss', '.........zzssss', '...........zzzz',
+          '...........zzzz', '.........zzsssz', '........zsszssz', '.......zssszssz', '......zsszszszs', '......zszsszssz',
+          '.....zssszszszs', '.....zszssszsss', '.....zsszsszssz', '.....zssszszszs', '.....zszssszsss', '.....zsszsszssz',
+          '.....zssszszszs', '.....zszssszsss', '.....zsszsszssz', '......zsszszszs', '......zszsszsss', '.......zsszsssz',
+          '.......zssszszs', '........zsszsss', '.........zszssz', '..........zzssz', '............zzz', '............hhh',
+          '........hhhhhhh', '.....hhhChhhhhh', '...hhhCChCChhhh', '..hhhCChhhCChhh', '.hhhCChhChCChhh', 'hhhCChhhChhhCCh',
         ],
       },
       S: {
-        w: 17, cy: 8, fade: 3, eye: [0, 6], mouth: null, oneEye: true,
-        rows: ['......hhH', '......hhH', '......zhz', '.....zsSS', '.z.zsssss', 'zz.zsss11', 'z..zsss10', '...zsss10', '...zsss10', '...zsss10', '...zsss10', '...zsss10', '...zsss11', '...zsssss', '....zzsss', '......zzz', '.........'],
+        w: 17, cy: 8, fade: 3, eye: [1, 5], mouth: null,
+        rows: ['......zzz', '....zsssz', '...zszssz', '..zsszszs', '..zszsssz', '..zsszssz', '..zszszsz', '..zsszssz', '..zszsssz', '..zsszszs', '...zszssz', '....zsssz', '.....zzsz', '.......hh', '....hhhhh', '..hhChhhh', 'hhCChCChh'],
       },
       X: {
-        w: 11, cy: 4, fade: 1, eye: [0, 4], mouth: null, oneEye: true,
-        rows: ['....Hh', '...zzz', '..zsSS', '..zs11', '..zs10', '..zs10', '..zs11', '..zsss', '...zzz'],
+        w: 11, cy: 4, fade: 1, eye: [1, 3], mouth: null,
+        rows: ['...zzz', '..zssz', '.zszsz', '.zsssz', '.zszsz', '.zsssz', '..zssz', '...zzz', '..hhCh'],
       },
     },
     // Ken Kai, who made Roamies (not a look; no page shows him since the About page went): a textured dark fringe over faded sides,
@@ -179,6 +177,24 @@
       },
     },
   };
+  // Gojo's white hair and dark blindfold replace the old human portrait's dark hair and facial hair.
+  for (const size of ['L', 'S', 'X']) {
+    const a = ART.adrian[size];
+    const hairEnd = size === 'L' ? 8 : size === 'S' ? 5 : 3;
+    a.rows = a.rows.map((row, i) => i < hairEnd ? row.replace(/[hH]/g, 'w') : row.replace(/[hH]/g, 's'));
+    a.patch = [];
+  }
+  // Shin-chan's short haircut and round face replace the previous long-haired silhouette.
+  Object.assign(ART.sarah.L, { eye: [3, 11], mouth: 18, blush: [8, 16], earring: null, tail: null, patch: [], rows: [
+    '...........hhhh','.........hhhhhh','.......hhhhhhhh','......hhhhhhhhh','.....hhhhhhhhhh','....hhhhhhhhhhh',
+    '....hhhhhhhhhhh','...hhhhhhhhhhhh','...hhhsssssssss','..hhhssssssssss','..hhsssssssssss','..hssssssssssss',
+    '.zhssssssssssss','.zsssssssssssss','.zsssssssssssss','.zsssssssssssss','..sssssssssssss','..sssssssssssss',
+    '...ssssssssssss','....sssssssssss','.....ssssssssss','......zssssssss','........zssssss','..........zzsss',
+    '..........zzsss','.......cccccccc','....ccccccccccc','..ccccccccccccc','.cccccccccccccc','ccccccccccccccc'] });
+  Object.assign(ART.sarah.S, { eye: [2, 6], mouth: 10, tail: null, patch: [], rows: ['.....hhhh','...hhhhhh','..hhhhhhh','.hhhhhhhh','.hhssssss','zhsssssss','zssssssss','zssssssss','zssssssss','.ssssssss','..sssssss','...ssssss','....zzsss','......zss','...cccccc','.cccccccc','ccccccccc'] });
+  Object.assign(ART.sarah.X, { eye: [1, 3], mouth: 5, tail: null, patch: [], rows: ['...hhh','..hhhh','.hhsss','zhssss','zsssss','.sssss','..ssss','...zss','..cccc'] });
+  // Mandy's facial detail is kept understated rather than the former bright glasses.
+  for (const size of ['L', 'S', 'X']) ART.rita[size].over = [];
   // Mirror the half rows once. w is the whole width (odd, so there's a centre column).
   for (const who in ART) for (const sz in ART[who]) {
     const a = ART[who][sz], half = (a.w + 1) / 2;
@@ -205,12 +221,11 @@
       S: { open: ['.4', '44'], wide: ['44', '44'], shut: ['..', '33'], happy: ['..', '44'], dizzy: ['3.', '.3'], sleepy: ['..', '33'] },
       X: { open: ['4'], wide: ['4'], shut: ['3'], happy: ['4'], dizzy: ['4'], sleepy: ['3'] },
     },
-    // One round eye, given as its right half from the centre column: a bright core in a glowing ring. It narrows
-    // when angry and dims when sad, having no brows.
+    // Spider-Man's expressive white mask lenses, mirrored on either side.
     glayos: {
-      L: { open: ['44', '44', '44'], wide: ['43', '44', '44', '44', '43'], shut: ['..', '..', '33'], happy: ['..', '3.', '.3'], dizzy: ['3.', '.3', '3.'], sleepy: ['..', '..', '22'], angry: ['..', '44', '..'], sad: ['..', '..', '33', '22'] },
-      S: { open: ['3', '4', '3'], wide: ['4', '4', '4', '4'], shut: ['.', '3'], happy: ['.', '4'], dizzy: ['3', '4'], sleepy: ['.', '.', '2'], angry: ['.', '4'], sad: ['.', '.', '3'] },
-      X: { open: ['4'], wide: ['4'], shut: ['2'], happy: ['4'], dizzy: ['4'], sleepy: ['2'], angry: ['4'], sad: ['2'] },
+      L: { open: ['0000000', '0444440', '044440.', '.0440..', '..00...'], wide: ['0000000', '0444440', '0444440', '.04440.', '..000..'], shut: ['.......', '0000000'], happy: ['.......', '.000000', '044440.'], dizzy: ['04040', '00400', '04040'], sleepy: ['.......', '0033300'] },
+      S: { open: ['0000', '0440', '.00.'], wide: ['0000', '0440', '0440', '.00.'], shut: ['....', '0000'], happy: ['.000', '044.'], dizzy: ['040', '004'], sleepy: ['....', '0330'] },
+      X: { open: ['04', '40'], wide: ['04', '40'], shut: ['00'], happy: ['04'], dizzy: ['40'], sleepy: ['03'] },
     },
     ken: {
       L: { open: ['000', '040'], wide: ['000', '040', '000'], shut: ['...', '000'], happy: ['.0.', '0.0'], dizzy: ['0.0', '.0.', '0.0'], sleepy: ['...', '000'] },
@@ -308,6 +323,14 @@
 
     face(c) {
       const { G, a, x, y, st, size, lvl } = c;
+      if (who === 'adrian') {
+        const width = size === 'L' ? 8 : size === 'S' ? 5 : 3;
+        const row = y + a.eye[1];
+        for (let j = 0; j < (size === 'L' ? 3 : 2); j++) for (let i = -width; i <= width; i++) if (get(G, x + i, row + j) >= 0) set(G, x + i, row + j, 0);
+        const mouth = st.mode === 'talk' && lvl > 0.35 ? MOUTHS[size].talk1 : MOUTHS[size].closed;
+        stamp(G, mouth, x - Math.floor((mouth[0].length - 1) / 2), y + a.mouth);
+        return;
+      }
       const lx = Math.round(clamp(st.look[0], -1, 1) * (size === 'L' ? 1.2 : 0.6)), ly = Math.round(clamp(st.look[1], -1, 1) * (size === 'L' ? 0.8 : 0.4));
       // With no mouth, the eye talks: it opens wide on the loud parts of the voice.
       const talks = a.mouth == null && st.mode === 'talk' && lvl > 0.45;

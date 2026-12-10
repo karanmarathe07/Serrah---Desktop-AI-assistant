@@ -100,7 +100,17 @@
           else if (!clear || solid) { d[i] = GAP[0]; d[i + 1] = GAP[1]; d[i + 2] = GAP[2]; d[i + 3] = solid ? a : 255; }
         }
       };
-      const put = (x, y, lvl = 0) => setPx(x, y, PAL[clamp(lvl, 0, L)]);
+      // Peter's Spider-Man mask has its own red, blue and white LED palette.
+      const SPIDER_PAL = [[10, 12, 24], [22, 62, 140], [106, 20, 34], [220, 39, 53], [244, 249, 255]];
+      const CHARACTER_PALS = {
+        jarvis: [[18, 9, 3], [93, 42, 7], [174, 79, 9], [245, 151, 29], [255, 226, 141]],
+        glayos: SPIDER_PAL,
+        adrian: [[12, 16, 27], [35, 43, 62], [117, 130, 150], [216, 190, 181], [244, 247, 255]],
+        sarah: [[22, 15, 19], [42, 28, 29], [174, 49, 52], [241, 190, 151], [255, 237, 212]],
+        rita: [[25, 18, 23], [62, 41, 35], [160, 104, 88], [222, 173, 151], [255, 231, 216]],
+        ultren: [[13, 18, 24], [54, 63, 74], [110, 124, 139], [188, 200, 209], [255, 92, 72]],
+      };
+      const put = (x, y, lvl = 0) => setPx(x, y, (CHARACTER_PALS[look] ?? PAL)[clamp(lvl, 0, L)]);
       // JARVIS draws points that overlap; the brightest one in each cell wins, then they're written once.
       const jbuf = new Map();
       const jput = (x, y, l) => {

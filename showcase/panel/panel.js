@@ -1025,6 +1025,17 @@
     error: (x) => `Not working: ${x.error ?? 'no answer'}`, off: () => 'Off', connecting: () => 'Connecting…', idle: () => 'Not connected yet' };
   function connectionsTab() {
     const list = state.connections ?? [];
+    const googleAccounts = state.google?.accounts ?? [];
+    const googleBox = el('div', { className: 'group paged' },
+      el('p', { className: 'usage', textContent: 'Google accounts' }),
+      googleAccounts.length ? el('ul', { className: 'items' }, googleAccounts.map((a) => el('li', { className: 'acct' }, el('div', { className: 'setting' },
+        el('span', {}, el('span', { className: 'acct-name', textContent: a.nickname || a.displayName || a.email }),
+          el('small', { className: a.status === 'connected' ? '' : 'late', textContent: `${a.email}${a.id === state.google?.defaultAccountId ? ' · Default' : ''} · ${a.status}${a.lastSyncAt ? ` · synced ${new Date(a.lastSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}` })),
+        el('span', { className: 'row-btns' },
+          link('Reconnect', () => act(`google:reconnect:${a.id}`, true), { k: `google:reconnect:${a.id}`, aria: `Reconnect ${a.email}` }),
+          a.id === state.google?.defaultAccountId ? null : link('Default', () => act(`google:default:${a.id}`), { k: `google:default:${a.id}`, aria: `Make ${a.email} the default Google account` }),
+          armed('Remove', 'Confirm', `google:remove:${a.id}`, `google:remove:${a.id}`, `Remove ${a.email} and its credentials`),
+          el('button', { className: 'px switch', type: 'button', role: 'switch', 'aria-checked': String(!!a.services?.gmail), 'aria-label': `Enable Gmail for ${a.email}`, on: { click: () => act(`google:gmail-${a.services?.gmail ? 'off' : 'on'}:${a.id}`) } })))))) : el('p', { className: 'empty', textContent: 'No Google accounts connected yet.' }));
     const { box, nav } = paged('connections', list, (x) => {
       const bad = x.state === 'error' || x.state === 'needs-key' || x.state === 'needs-login';
       return el('li', { className: 'acct' }, el('div', { className: 'setting' },
@@ -1037,8 +1048,8 @@
             on: { click: () => act(`mcp:${x.enabled ? 'off' : 'on'}:${x.name}`) } }))));
     }, { label: 'Connections', empty: 'No apps connected yet.' });
     return {
-      body: [group(null, 'Apps like Linear and Notion I can use for you.', null), el('div', { className: 'group paged' }, box)],
-      foot: foot(btn('Connect an app', () => act('askconnect', true), { k: 'askconnect' }), nav),
+      body: [group(null, 'Apps like Linear and Notion I can use for you.', null), googleBox, el('div', { className: 'group paged' }, box)],
+      foot: foot([btn('Google OAuth settings', () => act('google:configure', true), { k: 'google:configure' }), btn('Add Google account', () => act('google:add', true), { k: 'google:add' }), btn('Connect an app', () => act('askconnect', true), { k: 'askconnect' })], nav),
     };
   }
   // What I may do, and when I start.
@@ -1379,6 +1390,7 @@
   window.__panel = (m) => {
     if (m.kind === 'state') {
       const first = !state; state = m.state;
+      document.documentElement.dataset.look = ['jarvis', 'glayos', 'ultren', 'sarah', 'adrian', 'rita'].includes(state.look) ? state.look : 'jarvis';
       if (ui.arm && !document.querySelector(`[data-k="${CSS.escape(ui.arm)}"]`)) ui.arm = null;
       render(null, first);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)

@@ -1318,6 +1318,7 @@
       }));
     },
     render() {
+      document.documentElement.dataset.look = LOOKS.some(([v]) => v === state?.look) ? state.look : 'jarvis';
       $('h-0').textContent = `Hi, I'm ${(LOOKS.find(([v]) => v === (state?.look ?? 'jarvis')) ?? LOOKS[0])[1]}.`;
       look.radios('looks', LOOKS, state?.look ?? 'jarvis', (v) => { state.look = v; sidekick.setLook?.(v); send({ type: 'ob_look', look: v }); quip(LOOK_QUIPS[v]); look.render(); });
       look.radios('sizes', SIZES, state?.size ?? 'default', (v) => { state.size = v; sidekick.setForm?.(v); send({ type: 'ob_size', size: v }); quip(SIZE_QUIPS[v]); look.render(); });
@@ -1414,6 +1415,7 @@
       case 'state': {
         const first = !state;
         state = msg;
+        document.documentElement.dataset.look = LOOKS.some(([v]) => v === msg.look) ? msg.look : 'jarvis';
         $('lite-switch').setAttribute('aria-checked', String(!!msg.lite));
         if (Jarvis.sfx) Jarvis.sfx.enabled = msg.sound !== false;
         if (first) { sidekick.setLook?.(msg.look); sidekick.setForm?.(msg.size); }

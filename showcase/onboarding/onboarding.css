@@ -60,6 +60,14 @@
   --mono: "Martian Mono", "Jarvis Arabic", "Jarvis Devanagari", ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: dark;
 }
+
+/* The setup guide follows the chosen character, while retaining readable text. */
+:root[data-look="jarvis"] { --accent: #ffcb72; --accent-hi: #ffe0a1; --accent-lo: #e8a94f; --accent-ink: #281405; --bg: #140e09; --panel: #20160d; --ink: #fff3df; --ink-2: #e0c9aa; --ink-3: #ba9c7a; --line: #553b20; --line-hi: #906439; --line-hot: #d69a50; }
+:root[data-look="glayos"] { --accent: #ff9294; --accent-hi: #ffb8b7; --accent-lo: #ee737c; --accent-ink: #2c0b18; --bg: #0b1020; --panel: #121a30; --ink: #f9edf0; --ink-2: #d4c4d0; --ink-3: #aa9eb3; --line: #49394f; --line-hi: #8d5468; --line-hot: #d87883; }
+:root[data-look="ultren"] { --accent: #ff9990; --accent-hi: #ffc0b6; --accent-lo: #e6756d; --accent-ink: #2b0c0b; --bg: #111315; --panel: #1a1d20; --ink: #f4f2ee; --ink-2: #c9c8c5; --ink-3: #a4a3a2; --line: #484548; --line-hi: #86605d; --line-hot: #c97972; }
+:root[data-look="sarah"] { --accent: #ffaaa3; --accent-hi: #ffc9b5; --accent-lo: #ee8781; --accent-ink: #2c1110; --bg: #19100f; --panel: #241817; --ink: #fff0e5; --ink-2: #e1c7ba; --ink-3: #b99b8d; --line: #5c3936; --line-hi: #955a52; --line-hot: #da8176; }
+:root[data-look="adrian"] { --accent: #a7cfff; --accent-hi: #cbe4ff; --accent-lo: #83b2f0; --accent-ink: #071a35; --bg: #0b1020; --panel: #121a2b; --ink: #f0f5ff; --ink-2: #c2d2e7; --ink-3: #94abc8; --line: #30465f; --line-hi: #526f98; --line-hot: #80a9dc; }
+:root[data-look="rita"] { --accent: #f5b7a6; --accent-hi: #ffd3c2; --accent-lo: #d99588; --accent-ink: #2c1313; --bg: #180f13; --panel: #24191c; --ink: #fff1ec; --ink-2: #e1c7bf; --ink-3: #b79b95; --line: #5b3c3d; --line-hi: #936565; --line-hot: #cf9388; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
