@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-codexrun-')));
 process.env.HOME = process.env.USERPROFILE = tmp;
 process.env.JARVIS_DATA_DIR = path.join(tmp, 'data');
+process.env.JARVIS_AGENT_BROWSER = 'off';
 process.env.FAKE_CODEX_LOG = path.join(tmp, 'codex.log');
 delete process.env.JARVIS_FAKE_AGENT;
 const fake = fileURLToPath(new URL('./fakecodex.mjs', import.meta.url));

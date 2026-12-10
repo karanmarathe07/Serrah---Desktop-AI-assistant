@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runInKaliWindow } from './kaliterm.mjs';
+import { createAgentBrowser, createBrowserTools } from './agent-browser.mjs';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
 import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
@@ -20,7 +21,7 @@ import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkil
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
  *  beat and stays free (livebrain.mjs). */
-export const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows']);
+export const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows', 'browser_open', 'browser_snapshot', 'browser_screenshot', 'browser_accessibility_audit', 'browser_eval', 'browser_record']);
 
 const HOME = os.homedir();
 export const expand = (p) => path.resolve(String(p).replace(/^~(?=$|\/|\\)/, HOME));
@@ -256,7 +257,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, browser = undefined, browserSession = null }) {
   // Relative paths (and run_command) start in workdir: ~/Jarvis for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -346,6 +347,16 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"] }, ctx?.signal);
     return isYes(answer);
   }
+
+  // The automation browser (agent-browser): its own tools, only when a session is asked for (the chat and background
+  // agents) and Agent Browser is installed. Tests can pass a fake adapter, or null to leave them out.
+  // An adapter passed in wins; an explicit null means none (even with a session); otherwise a session asked for
+  // creates one when the CLI resolves, and none when it doesn't.
+  let browserAdapter = browser ?? null;
+  if (!browserAdapter && browser === undefined && browserSession) {
+    try { browserAdapter = createAgentBrowser({ session: browserSession }); } catch { browserAdapter = null; }
+  }
+  const browserTools = browserAdapter ? createBrowserTools({ browser: browserAdapter, confirm, userName, allowActions, workdir }) : [];
 
   // The helper's screenshot: one window or app (even behind others), or the screen; shrunk by the helper itself.
   async function handsShot(file, t) {
@@ -823,7 +834,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   const tools = [
     {
       name: 'take_screenshot',
-      description: "Look at the user's screen. target: 'front' = just the window they're working in (best default when they say 'this' or 'here'), an app name like 'browser', 'Safari', 'Figma' or 'Notes' (works even if it's hidden behind other windows), 'window:<id>' from list_windows, or 'screen' for everything.",
+      description: "Look at the user's screen. target: 'front' = just the window they're working in (best default when they say 'this' or 'here'), an app name like 'browser', 'Safari', 'Figma' or 'Notes' (works even if it's hidden behind other windows), 'window:<id>' from list_windows, or 'screen' for everything. For a screenshot of a page in the automation browser, use browser_screenshot instead.",
       parameters: z.object({ target: z.string().optional() }), execute: screenshot,
     },
     // The hands helper's tools: on macOS always (they explain what's missing), elsewhere when the helper is there.
@@ -1042,8 +1053,9 @@ A drawing stays until the user clears it or the window changes; your next drawin
       return side ? side(req) : null;
     }),
     createWebFetchTool(undefined, { guardUrl: guardFetch }),
+    ...browserTools,
     {
-      name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").',
+      name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents") for the USER to see in their own browser or app. Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari"). To read, click, fill in or test a web page instead, use the browser_* tools (browser_open and browser_snapshot): they drive an isolated automation browser and never touch their own Chrome profile.',
       parameters: z.object({ target: z.string(), app: z.string().optional() }),
       execute: async ({ target, app }) => {
         let t = String(target).trim();
@@ -1261,5 +1273,9 @@ A drawing stays until the user clears it or the window changes; your next drawin
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
-  return { tools, hands, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn };
+  return {
+    tools, hands, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn,
+    // The app/agent is going away: close its isolated browser session, if it ever opened one.
+    closeBrowser: async () => { try { await browserAdapter?.close?.(); } catch { /* it is already gone */ } },
+  };
 }

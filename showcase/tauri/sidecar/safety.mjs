@@ -101,6 +101,17 @@ export function riskyKind(label) {
   return m ? (m[1] ?? m[0]).toLowerCase().replace(/\s+/g, ' ') : null;
 }
 
+const LOG_SECRET_PARAM = /^(access_token|auth|authorization|api[-_]?key|apikey|code|cookie|id_token|key|password|passwd|refresh_token|secret|session|sig|signature|token)$/i;
+/** A URL for the activity log: query and fragment values that can carry a token are hidden. */
+function redactLogUrl(url) {
+  try {
+    const u = new URL(String(url));
+    for (const [k] of u.searchParams) if (LOG_SECRET_PARAM.test(k)) u.searchParams.set(k, '[redacted]');
+    if (u.hash && /(?:access_token|auth|api[-_]?key|cookie|password|secret|session|token)/i.test(u.hash)) u.hash = '#[redacted]';
+    return u.toString();
+  } catch { return String(url ?? ''); }
+}
+
 /** Tool arguments as they go in the activity log: anything typed into fields or files becomes its length. */
 export function redactArgs(name, args = {}) {
   const len = (t) => `[${String(t ?? '').length} chars]`;
@@ -108,6 +119,11 @@ export function redactArgs(name, args = {}) {
   // text too, and reading them as a list crashed the request before the tool could say what was wrong.
   if (name === 'act_in_app') return { ...args, steps: Array.isArray(args.steps) ? args.steps.map((s) => (['type', 'set', 'fill'].includes(s?.do) ? { ...s, text: len(s.text) } : s)) : args.steps == null ? [] : `[${typeof args.steps}, ${len(typeof args.steps === 'string' ? args.steps : JSON.stringify(args.steps)).slice(1)}` };
   if (name === 'write_file') return { path: args.path, content: len(args.content) };
+  // The automation browser: typed text and evaluated code can hold the user's words or secrets; URLs can carry tokens.
+  if (name === 'browser_fill' || name === 'browser_type') return { ...args, text: len(args.text) };
+  if (name === 'browser_eval') return { ...args, script: len(args.script) };
+  if (name === 'browser_open' || name === 'browser_tab' || name === 'browser_record') return { ...args, url: args.url ? redactLogUrl(args.url) : args.url };
+  if (name === 'browser_wait') return { ...args, fn: args.fn ? len(args.fn) : args.fn };
   // What goes to a connected app, a skill's steps and a job's brief can hold their words too.
   if (name === 'use_connection') return { ...args, args: len(args.args) };
   if (name === 'save_skill') return { ...args, steps: len(args.steps) };
@@ -547,6 +563,17 @@ export async function checkFetch(url, { lookup = dns.lookup } = {}) {
   const host = new URL(String(url)).hostname.replace(/^\[|\]$/g, '');
   const addrs = await Promise.resolve().then(() => lookup(host, { all: true })).catch(() => []);
   if ((Array.isArray(addrs) ? addrs : []).some((x) => isPrivateAddress(x?.address))) return verdict(BLOCK, `${host} leads to your own computer or network, so I won't fetch it.`);
+  return verdict(SAFE);
+}
+
+/** The automation browser's navigation (agent-browser): a real web page in an isolated browser, so http(s) only,
+ *  never file:, data:, javascript:, a login in the link, or a malformed address. Local development addresses are
+ *  allowed here, as they are with `open`: the page runs in the agent's own browser, not in the user's Chrome. */
+export function checkBrowserUrl(url) {
+  let u;
+  try { u = new URL(String(url)); } catch { return verdict(BLOCK, "That isn't a valid link."); }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return verdict(BLOCK, 'I only open http and https pages in the automation browser.');
+  if (u.username || u.password) return verdict(BLOCK, 'Links with passwords in them are blocked.');
   return verdict(SAFE);
 }
 

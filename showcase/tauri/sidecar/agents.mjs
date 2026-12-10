@@ -21,8 +21,19 @@ const returnsOf = (a) => (RETURNS.includes(a?.returns) ? a.returns : DEFAULT_RET
 // the exception: a long task in other apps, handed over from a Live call, with the chat's own screen tools (their
 // allowActions and Allow prompts come with them, through agentrun.mjs) and nothing else.
 const WORK_TOOLS = ['read_file', 'list_files', 'search_files', 'write_file', 'run_command', 'web_search', 'web_fetch'];
-export const OPERATOR_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'act_in_app', 'open'];
-export const TYPE_TOOLS = { maker: WORK_TOOLS, researcher: WORK_TOOLS, organizer: WORK_TOOLS, operator: OPERATOR_TOOLS };
+// The automation browser (agent-browser): a page an agent can read, click and test, isolated from the user's Chrome.
+// Researchers read and follow pages; makers get the whole frontend toolkit (DOM, JS, console, network, screenshots);
+// operators can use it for web tasks but keep their desktop tools for everything else. Organizers get none.
+const BROWSER_READ = ['browser_open', 'browser_snapshot', 'browser_get', 'browser_back', 'browser_forward', 'browser_reload', 'browser_click', 'browser_wait', 'browser_scroll', 'browser_tab', 'browser_close'];
+const BROWSER_MAKE = [...BROWSER_READ, 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_eval', 'browser_console', 'browser_errors', 'browser_network', 'browser_screenshot', 'browser_accessibility_audit', 'browser_record'];
+const BROWSER_OPERATE = ['browser_open', 'browser_snapshot', 'browser_get', 'browser_click', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_wait', 'browser_scroll', 'browser_screenshot', 'browser_tab', 'browser_close'];
+export const OPERATOR_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'act_in_app', 'open', ...BROWSER_OPERATE];
+export const TYPE_TOOLS = {
+  maker: [...WORK_TOOLS, ...BROWSER_MAKE],
+  researcher: [...WORK_TOOLS, ...BROWSER_READ],
+  organizer: WORK_TOOLS,
+  operator: OPERATOR_TOOLS,
+};
 export const SCREEN_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'act_in_app', 'draw', 'open', 'see_photo',
   'remember_commitment', 'update_commitment', 'forget_fact', 'plan_steps', 'show_list', 'list_commitments', 'about_jarvis'];
 /** The tools an agent of this type gets, from the full set createTools made. */
@@ -217,11 +228,11 @@ export function checkFinish(args, { dir, deliverTo = null, returns = 'files' } =
 export function agentSystem(type, { dir, userName = 'the user', deliverTo = null, returns = DEFAULT_RETURNS[type] ?? 'files', now = new Date() } = {}) {
   const answer = returns === 'answer';
   const how = {
-    maker: 'You make things: documents, web pages, pictures (SVG), code, spreadsheets (CSV) and slides (one HTML file). Make the real, finished thing, never a plan or a placeholder. A web page is one self-contained index.html (CSS and JS inside it, no build step) unless the brief asks for more. Read your files back and check them before you finish.',
+    maker: 'You make things: documents, web pages, pictures (SVG), code, spreadsheets (CSV) and slides (one HTML file). Make the real, finished thing, never a plan or a placeholder. A web page is one self-contained index.html (CSS and JS inside it, no build step) unless the brief asks for more. Read your files back and check them before you finish. Test a page you build with the browser tools (browser_open, browser_snapshot, browser_click, browser_eval, browser_console, browser_network) in the automation browser, not the user\'s own browser.',
     researcher: answer
-      ? 'You find things out. Search the web and read pages, then finish with the answer in report: the answer first, then the key points, then the sources as links. Keep it short and specific. The outcome you finish with is the one-line answer itself.'
-      : 'You find things out. Search the web and read pages, then write the answer to files/notes.md: the answer first, then the key points, then the sources as links. Keep it short and specific. The outcome you finish with is the one-line answer itself.',
-    operator: `You work other apps on ${userName}'s screen for them: the task in the brief, start to finish, with read_window, act_in_app, open and take_screenshot. Look before you act (read_window or take_screenshot), and take_screenshot after each step to check it really happened before the next one. Nothing changed? Don't repeat the step: look at what's actually on screen and try a different one (open the menu or control first, scroll the panel the item is in, pick another button). Never submit payments, send messages or delete things unless the brief clearly asks for exactly that. If you're stuck after a few different tries, stop and say what's in the way in report.`,
+      ? 'You find things out. Search the web and read pages, then finish with the answer in report: the answer first, then the key points, then the sources as links. Keep it short and specific. The outcome you finish with is the one-line answer itself. For a page that needs clicking, scrolling or waiting for content, use browser_open, browser_snapshot and browser_get in the automation browser; web_fetch is best for a plain page you only need to read.'
+      : 'You find things out. Search the web and read pages, then write the answer to files/notes.md: the answer first, then the key points, then the sources as links. Keep it short and specific. The outcome you finish with is the one-line answer itself. For a page that needs clicking, scrolling or waiting for content, use browser_open, browser_snapshot and browser_get in the automation browser; web_fetch is best for a plain page you only need to read.',
+    operator: `You work other apps on ${userName}'s screen for them: the task in the brief, start to finish, with read_window, act_in_app, open and take_screenshot, plus the browser tools for web pages. Look before you act (read_window, browser_snapshot or take_screenshot), and take_screenshot or browser_snapshot after each step to check it really happened before the next one. Use the browser tools, not act_in_app, when the task is inside a web page: they drive an isolated automation browser and can click, fill and read it reliably; use the desktop tools for other apps. Nothing changed? Don't repeat the step: look at what's actually on screen and try a different one (open the menu or control first, scroll the panel the item is in, pick another button). Never submit payments, send messages or delete things unless the brief clearly asks for exactly that. If you're stuck after a few different tries, stop and say what's in the way in report.`,
     organizer: `You tidy files and folders. Look first, then write every move or rename you plan to work/plan.md, then do the whole batch in one run_command (one mv -n per line), so ${userName} gives one yes for all of it. Never delete anything: put duplicates and junk in a folder named "To check" instead. ${answer ? 'Your report says what moved where; place is the folder you tidied.' : 'Write what you did to files/changes.md.'}`,
   }[type] ?? '';
   const mode = answer
@@ -235,6 +246,7 @@ ${how}
 ${mode}
 Your folder is ${dir}. What you make for ${userName} goes in files/ (only finished things, with clear names); scratch work, downloads and installed libraries go in work/; anything they sent you is in inputs/. Save what you make with paths starting files/ (like files/poem.md), and save each thing once: no second copies. Relative paths and run_command start in your folder.${deliverTo ? ` When you finish, a copy of what you list is also put in ${deliverTo} for them; don't copy it there yourself.` : ''}
 Find pages with web_search and read them with web_fetch (offset continues a long page); never curl or wget.
+${type === 'organizer' ? '' : 'For a page that needs clicking, filling, scrolling or waiting for content, use the browser_* tools (an isolated automation browser, never the user\'s own browser). Call browser_snapshot before using @refs, and call it again after the page changes. If the tools are not in your list, Agent Browser is not installed: say so and use web_fetch for pages that only need reading.'}
 Each time you start a new stage, call plan with one short line (under 60 characters) saying what you're doing now; it shows on your row.
 ${done}
 Overwriting your own files needs no yes. Anything outside your folder, deleting, installing or anything risky asks ${userName} first, and they may say no: then find another way, or say so in needs_you. Some things are blocked for safety; never try to get around a block.
@@ -244,7 +256,8 @@ Today is ${now.toDateString()}.`;
 
 // ---------- the manager ----------
 const LIMITS = { running: 3, local: 1, workMs: 30 * 60_000, turns: 80, beatMs: 60_000, stuckMs: 3 * 60_000, killMs: 3000 };
-const GLYPH = { act_in_app: 'gear', read_window: 'eye', take_screenshot: 'eye', list_windows: 'eye', write_file: 'pen', web_fetch: 'lens', web_search: 'lens', run_command: 'gear', read_file: 'eye', list_files: 'eye', search_files: 'eye' };
+const GLYPH = { act_in_app: 'gear', read_window: 'eye', take_screenshot: 'eye', list_windows: 'eye', write_file: 'pen', web_fetch: 'lens', web_search: 'lens', run_command: 'gear', read_file: 'eye', list_files: 'eye', search_files: 'eye',
+  browser_open: 'lens', browser_snapshot: 'eye', browser_get: 'eye', browser_click: 'gear', browser_fill: 'pen', browser_type: 'pen', browser_press: 'gear', browser_select: 'gear', browser_scroll: 'eye', browser_wait: 'eye', browser_screenshot: 'eye', browser_eval: 'gear', browser_console: 'eye', browser_errors: 'eye', browser_network: 'eye', browser_tab: 'eye', browser_accessibility_audit: 'eye', browser_record: 'eye', browser_close: 'gear' };
 const IMAGE = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const one = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const exists = (p) => fs.promises.stat(p).then(() => true, () => false);

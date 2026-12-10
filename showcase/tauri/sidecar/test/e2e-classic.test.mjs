@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-e2e-classic-')));
 process.env.HOME = process.env.USERPROFILE = tmp;
 process.env.JARVIS_DATA_DIR = path.join(tmp, 'data');
+process.env.JARVIS_AGENT_BROWSER = 'off';
 process.env.JARVIS_FAKE_AGENT = fileURLToPath(new URL('./fakeagent.mjs', import.meta.url));
 process.env.FAKE_LOG = path.join(tmp, 'fake-agent.log');
 process.env.JARVIS_BG = '1';

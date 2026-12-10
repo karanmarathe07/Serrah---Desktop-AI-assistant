@@ -43,10 +43,24 @@ assert.deepEqual(toolsFor('operator', [...all, { name: 'read_window' }, { name: 
 {
   const s = agentSystem('operator', { dir: '/x/job', userName: 'Ken' });
   assert.ok(!/can't see the screen/.test(s), 'the operator can see the screen');
-  assert.match(s, /take_screenshot after each step/);
+  assert.match(s, /take_screenshot or browser_snapshot after each step/);
+  assert.match(s, /Use the browser tools, not act_in_app, when the task is inside a web page/);
   assert.match(s, /Ken wants an answer, not a file/, 'it reports back instead of making files');
 }
 assert.deepEqual(toolsFor('hacker', all), [], 'an unknown type gets nothing');
+
+// The automation browser: makers get the whole frontend toolkit, researchers read pages, operators interact with them,
+// organizers get none (their work is files and notes).
+const BROWSER_READ = ['browser_open', 'browser_snapshot', 'browser_get', 'browser_click', 'browser_wait', 'browser_close'];
+const BROWSER_ONLY_MAKER = ['browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_eval', 'browser_console', 'browser_errors', 'browser_network', 'browser_screenshot', 'browser_accessibility_audit', 'browser_record'];
+const withBrowser = [...all, ...[...BROWSER_READ, ...BROWSER_ONLY_MAKER].map((name) => ({ name }))];
+const browserNames = (type) => toolsFor(type, withBrowser).map((t) => t.name).filter((n) => n.startsWith('browser_')).sort();
+assert.deepEqual(browserNames('maker'), [...BROWSER_READ, ...BROWSER_ONLY_MAKER].sort(), 'a maker can test and debug a page');
+assert.deepEqual(browserNames('researcher'), BROWSER_READ.sort(), 'a researcher reads and follows pages, no typing or eval');
+assert.deepEqual(browserNames('organizer'), [], 'an organizer gets no browser');
+const operatorNames = browserNames('operator');
+for (const n of ['browser_open', 'browser_click', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_screenshot', 'browser_close']) assert.ok(operatorNames.includes(n), `an operator gets ${n}`);
+for (const n of ['browser_eval', 'browser_console', 'browser_network', 'browser_record', 'browser_accessibility_audit']) assert.ok(!operatorNames.includes(n), `an operator doesn't get ${n}`);
 
 // The live state: working and waiting ones always, ended ones for a day, newest first, with ids.
 {

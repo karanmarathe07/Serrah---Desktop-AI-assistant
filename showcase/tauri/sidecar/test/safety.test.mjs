@@ -1,6 +1,6 @@
 // The safety rules: what runs on its own, what needs a yes, what never runs. Run: npm test
 import assert from 'node:assert/strict';
-import { ASK, BLOCK, SAFE, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
+import { ASK, BLOCK, SAFE, checkBrowserUrl, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
@@ -93,6 +93,26 @@ cases('link', checkLink, [
   ['vscode://file/x', BLOCK],
   ['https://user:pw@example.com', BLOCK],
   ['not a url', BLOCK],
+]);
+
+// The automation browser: a real page in an isolated browser, so http(s) only (never file:, data:, javascript:,
+// mailto: or a login in the link), malformed addresses refused — but local development addresses are allowed here,
+// unlike web_fetch: the page runs in the agent's own browser, not in the user's Chrome.
+cases('browser url', checkBrowserUrl, [
+  ['https://example.com/page?x=1', SAFE],
+  ['http://localhost:3000/app', SAFE],
+  ['http://127.0.0.1:8765/', SAFE],
+  ['http://192.168.1.20:8080/admin', SAFE],
+  ['http://[::1]:5173/', SAFE],
+  ['file:///etc/passwd', BLOCK],
+  ['javascript:alert(1)', BLOCK],
+  ['data:text/html,<h1>x</h1>', BLOCK],
+  ['ftp://example.com/f', BLOCK],
+  ['mailto:me@example.com', BLOCK],
+  ['https://user:pw@example.com/', BLOCK],
+  ['http://', BLOCK],
+  ['not a url', BLOCK],
+  ['', BLOCK],
 ]);
 
 cases('url', checkUrl, [
@@ -190,6 +210,13 @@ console.log('safety tests: passed');
   assert.deepEqual(redactArgs('save_skill', { name: 'x', description: 'y', steps: 'abc' }), { name: 'x', description: 'y', steps: '[3 chars]' });
   assert.deepEqual(redactArgs('schedule_job', { title: 'News', brief: 'abcd', due: 'in 5m' }), { title: 'News', brief: '[4 chars]', due: 'in 5m' });
   assert.deepEqual(redactArgs('open', { target: 'Safari' }), { target: 'Safari' });
+  // The automation browser: typed text and evaluated code are logged by length; a URL keeps its shape but its tokens go.
+  assert.deepEqual(redactArgs('browser_fill', { selector: '@e2', text: 'hunter2' }), { selector: '@e2', text: '[7 chars]' });
+  assert.deepEqual(redactArgs('browser_type', { selector: '#q', text: 'ada' }), { selector: '#q', text: '[3 chars]' });
+  assert.deepEqual(redactArgs('browser_eval', { script: 'document.title' }), { script: '[14 chars]' });
+  assert.deepEqual(redactArgs('browser_wait', { fn: 'ready()' }), { fn: '[7 chars]' });
+  assert.deepEqual(redactArgs('browser_open', { url: 'https://example.com/cb?code=abc&token=xyz&next=/in' }), { url: 'https://example.com/cb?code=%5Bredacted%5D&token=%5Bredacted%5D&next=%2Fin' });
+  assert.deepEqual(redactArgs('browser_tab', { action: 'new', url: 'https://example.com/?auth=zzz' }), { action: 'new', url: 'https://example.com/?auth=%5Bredacted%5D' });
   // Regression: a model sent act_in_app's steps as one string; logging it threw "(args.steps ?? []).map is not a
   // function" and the whole request died instead of the tool answering that steps must be a list.
   assert.deepEqual(redactArgs('act_in_app', { target: 'Safari', steps: '[{"do":"type","text":"hunter2"}]' }), { target: 'Safari', steps: '[string, 32 chars]' }, 'steps as a string: its size only, never what was typed');

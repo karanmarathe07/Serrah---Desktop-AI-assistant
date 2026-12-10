@@ -11,6 +11,8 @@ const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis
 // The worker's home is the temp folder too, so nothing it does can reach the real one.
 process.env.HOME = process.env.USERPROFILE = tmp;
 process.env.JARVIS_DATA_DIR = path.join(tmp, 'data');
+// This test checks the base agent tools; the browser's own tests drive a fake Agent Browser.
+process.env.JARVIS_AGENT_BROWSER = 'off';
 process.env.JARVIS_FAKE_AGENT = fileURLToPath(new URL('./fakeagent.mjs', import.meta.url));
 process.env.FAKE_LOG = path.join(tmp, 'fake.log');
 const { agentsRoot, createAgents } = await import('../agents.mjs');

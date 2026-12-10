@@ -49,8 +49,16 @@ process.on('message', (m) => {
   else if (m?.t === 'allow') allow = !!m.on;
 });
 
-function end(ok, error) {
+let closeBrowser = async () => {};
+// Stopped from the corner (agents.mjs sends SIGTERM, then SIGKILL after a grace): close the automation browser
+// first, while there's still time, then go. The manager applies the stopped state when the process exits.
+process.on('SIGTERM', () => {
+  void Promise.race([closeBrowser(), new Promise((r) => setTimeout(r, 3000))]).catch(() => {}).finally(() => process.exit(0));
+});
+async function end(ok, error) {
   clearInterval(beat);
+  // Its automation browser belongs to this run: close it before the worker goes away (don't hold the chat up for long).
+  await Promise.race([closeBrowser(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
   send({ t: 'end', ok, ...(error ? { error } : {}) }, () => process.exit(0));
 }
 const beat = setInterval(() => send({ t: 'beat' }), 15_000);
@@ -70,7 +78,9 @@ async function run({ agent: a, model: md, content }) {
   allow = a.allow !== false;
   route = steersAfterTurn(md.route) ? md.route : 'api';
   let result = null;
-  const { tools: all } = createTools({
+  const made = createTools({
+    // Each agent gets its own isolated browser session, closed when it ends.
+    browserSession: `agent-${a.id}`,
     // The overlay hears an operator take the cursor (and where each step lands), as it does for the chat's own act_in_app.
     allowActions: () => allow, ui: (m) => { if (m?.kind === 'hands') send({ t: 'ui', m }); }, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: (ms) => new Date(ms).toLocaleString(),
     commitmentsText: () => '', userName: a.userName || 'The user', workdir: a.dir, own: a.dir, readOnly: () => a.readOnly ?? [], pointScale: () => pointScale(md.model ?? ''),
@@ -85,8 +95,9 @@ async function run({ agent: a, model: md, content }) {
       return c?.apiKey ? { apiKey: c.apiKey, baseUrl: md.baseUrl } : null;
     },
   });
+  closeBrowser = made.closeBrowser ?? closeBrowser;
   const tools = [
-    ...guardTools(toolsFor(a.type, all)),
+    ...guardTools(toolsFor(a.type, made.tools)),
     {
       name: 'plan', description: 'Say what you are doing now, in one short line (under 60 characters). It shows on your row in the corner of their screen. Call it at the start of each new stage.',
       parameters: z.object({ now: z.string().min(1).max(120) }),

@@ -162,3 +162,20 @@ if (process.platform === 'darwin') {
   assert.deepEqual(asks[0].choices, ['Install', "Don't install"]);
   console.log('install_skill asks tests: passed');
 }
+
+// The automation browser (agent-browser): no session asked for, no browser tools (above, whatever is installed).
+// With an adapter they are offered, convert for Live like the rest, and use no string formats. Their behaviour is
+// tested in test/browser.test.mjs.
+{
+  assert.ok(!tools.some((t) => t.name.startsWith('browser_')), 'no browser tools without a browser session');
+  const { tools: withBrowser } = createTools({ allowActions: false, ui: () => {}, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test', browser: { labelFor: () => null } });
+  const browserTools = withBrowser.filter((t) => t.name.startsWith('browser_'));
+  assert.equal(browserTools.length, 22, 'the verified agent-browser tools');
+  const bFormats = [];
+  const bWalk = (node) => { if (Array.isArray(node)) return node.forEach(bWalk); if (node && typeof node === 'object') for (const [k, v] of Object.entries(node)) { if (k === 'format' && typeof v === 'string') bFormats.push(v); bWalk(v); } };
+  for (const t of browserTools) bWalk(resolveToolSchema(t));
+  assert.deepEqual(bFormats, [], 'no browser tool uses a string format');
+  const { liveDeclarations } = await import('../livebrain.mjs');
+  assert.deepEqual(liveDeclarations(browserTools)[0].functionDeclarations.map((d) => d.name), browserTools.map((t) => t.name), 'every browser tool is a Live declaration');
+  console.log('browser tool schema tests: passed');
+}
