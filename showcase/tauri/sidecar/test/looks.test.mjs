@@ -8,12 +8,13 @@ const src = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf
 const side = src('../sidekick.mjs'), guide = src('../../../onboarding/onboarding.js');
 const looks = [...side.slice(side.indexOf('const LOOKS = ['), side.indexOf('];', side.indexOf('const LOOKS = ['))).matchAll(/\['(\w+)', '([^']+)', (DEFAULT_VOICE|'(\w+)')\]/g)];
 assert.deepEqual(looks.map((m) => m[1]), ['jarvis', 'glayos', 'ultren', 'sarah', 'adrian', 'rita'], 'JARVIS first (the default); the old blob and Anime Girl are gone');
+assert.deepEqual(looks.map((m) => m[2]), ['JARVIS', 'Peter', 'Ultron', 'Shinchan', 'Gojo', 'Mandy'], 'the four renamed characters use their new names');
 const voices = Object.fromEntries(looks.map((m) => [m[1], m[4] ?? null]));
-assert.equal(DEFAULT_VOICE, '2680da81de8348a68e1f4dbaa79272f1');
+assert.equal(DEFAULT_VOICE, '7a66d7be671445d09f31fadea09c094f');
 assert.equal(voices.jarvis, 'e13fa398a7f445a685316a3de6089ce7');
 // Regression: the old blob spoke with JARVIS's voice (the default was JARVIS's ID).
 assert.equal(new Set([DEFAULT_VOICE, ...Object.values(voices).filter(Boolean)]).size, 7, 'every look has its own voice');
-assert.ok(!/config\.fishVoice/.test(side), 'a saved fishVoice (the old JARVIS default) is never used');
+assert.match(side, /const fishVoice = \(\) => config\.fishVoice\?\.\[config\.look\] \?\? lookVoice\(\);/, 'a saved Fish voice is used for the look it was picked for');
 assert.equal(voices.sarah, '933563129e564b19a115bedd57b7406a');
 assert.equal(voices.adrian, 'bf322df2096a46f18c579d0baa36f41d');
 assert.equal(voices.rita, '84aadb575ed74e9aa44ba7ab8619d1a1');
@@ -32,6 +33,13 @@ for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}
   assert.match(set, /v\.say\(LOOK_GREETINGS\[l\]\)/);
   // Each talks its own way, in the full prompt and in Lite mode, and the prompt names every look.
   assert.deepEqual(Object.keys(obj(side, 'LOOK_STYLE')), looks.map((m) => m[1]), 'a talking style for every look');
+  const styles = obj(side, 'LOOK_STYLE');
+  assert.match(styles.glayos, /you are Peter, a man \(he\/him\)/, 'Peter keeps his lab-AI style and is he/him');
+  assert.match(styles.sarah, /you are Shinchan, a man \(he\/him\)/, 'Shinchan is he/him');
+  assert.match(styles.adrian, /you are Gojo, a man \(he\/him\)/, 'Gojo is he/him');
+  assert.match(styles.rita, /you are Mandy, a woman \(she\/her\)/, 'Mandy is she/her');
+  const greetings = obj(side, 'LOOK_GREETINGS');
+  for (const [id, name] of [['glayos', 'Peter'], ['sarah', 'Shinchan'], ['adrian', 'Gojo'], ['rita', 'Mandy']]) assert.match(greetings[id], new RegExp(name), `${name} introduces itself by name`);
   assert.match(side, /Personality: \$\{LOOK_STYLE\[config\.look\] \?\? LOOK_STYLE\.jarvis\}/);
   assert.match(side, /style: LOOK_STYLE\[config\.look\]/);
   assert.match(side, /your name and your voice: \$\{LOOKS\.slice\(0, -1\)/);

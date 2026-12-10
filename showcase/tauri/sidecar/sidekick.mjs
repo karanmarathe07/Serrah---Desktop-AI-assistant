@@ -187,25 +187,27 @@ const HOTKEYS_OK = hasHotkeys(process.platform, SESSION);
 const SIZES = [['default', 'Default'], ['small', 'Small'], ...(POINTER_OK ? [['cursor', 'Cursor']] : [])];
 const sizeNow = () => (SIZES.some(([s]) => s === config.size) ? config.size : 'default');
 // What the sidekick looks like: JARVIS (a globe of light with a HUD reticle at cursor size, the default) or one of
-// the characters, each with its own Fish Audio voice. The voice comes from the look; a saved fishVoice is no longer
-// read. (With Gemini as the voice, it's the one Gemini voice the user picked, whatever the look.)
+// the characters, each with its own Fish Audio voice. The voice comes from the look, unless the user picked a custom
+// Fish voice for it. (With Gemini as the voice, it's the one Gemini voice the user picked, whatever the look.)
+// The look ids are stable keys: saved settings, the sprites in people.js and every per-look voice map use them, so a
+// character can be renamed without losing its pick. The label is the character's current name.
 // Gone looks: the old blob ('classic', which JARVIS replaced) and the anime girl. A saved one becomes JARVIS.
 const LOOKS = [
   ['jarvis', 'JARVIS', 'e13fa398a7f445a685316a3de6089ce7'],
-  ['glayos', 'GlayOS', 'ee885900b0874d12b1c3439d1e56cc95'],
+  ['glayos', 'Peter', 'ee885900b0874d12b1c3439d1e56cc95'],
   ['ultren', 'Ultron', '06cfdb3653a4496983d6ad77f98cc184'],
-  ['sarah', 'Sarah', '933563129e564b19a115bedd57b7406a'],
-  ['adrian', 'Adrian', 'bf322df2096a46f18c579d0baa36f41d'],
-  ['rita', 'Rita X', '84aadb575ed74e9aa44ba7ab8619d1a1'],
+  ['sarah', 'Shinchan', '933563129e564b19a115bedd57b7406a'],
+  ['adrian', 'Gojo', 'bf322df2096a46f18c579d0baa36f41d'],
+  ['rita', 'Mandy', '84aadb575ed74e9aa44ba7ab8619d1a1'],
 ];
 // The look's own Fish Audio voices, for the custom-voice picker.
 export const FISH_VOICES = [
   { id: 'e13fa398a7f445a685316a3de6089ce7', name: 'JARVIS (default look)' },
-  { id: 'ee885900b0874d12b1c3439d1e56cc95', name: 'GlayOS' },
+  { id: 'ee885900b0874d12b1c3439d1e56cc95', name: 'Peter' },
   { id: '06cfdb3653a4496983d6ad77f98cc184', name: 'Ultron' },
-  { id: '933563129e564b19a115bedd57b7406a', name: 'Sarah' },
-  { id: 'bf322df2096a46f18c579d0baa36f41d', name: 'Adrian' },
-  { id: '84aadb575ed74e9aa44ba7ab8619d1a1', name: 'Rita X' },
+  { id: '933563129e564b19a115bedd57b7406a', name: 'Shinchan' },
+  { id: 'bf322df2096a46f18c579d0baa36f41d', name: 'Gojo' },
+  { id: '84aadb575ed74e9aa44ba7ab8619d1a1', name: 'Mandy' },
 ];
 const lookVoice = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[2];
 // The user's custom Fish Audio voice for this look, else the look's own voice.
@@ -213,20 +215,22 @@ const fishVoice = () => config.fishVoice?.[config.look] ?? lookVoice();
 // The look's voice with Gemini and with VoiceStudio: the user's pick for it, else its own default.
 const geminiVoice = () => config.geminiVoices?.[config.look] ?? GEMINI_LOOK_VOICES[config.look] ?? GEMINI_DEFAULT_VOICE;
 const studioVoice = () => config.studioVoices?.[config.look] ?? null;
-// Its name is its look's: JARVIS, GlayOS, Ultron, Sarah, Adrian or Rita X. Jarvis is the app.
+// Its name is its look's: JARVIS, Peter, Ultron, Shinchan, Gojo or Mandy. Jarvis is the app.
 const lookName = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[1];
-// What each says when it's picked, in its own voice (Settings and the setup guide show the same words).
-const LOOK_GREETINGS = { jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
-const LOOK_BODY = { jarvis: 'a glowing sphere of light', glayos: 'a pixel robot head with one glowing eye', ultren: 'a pixel chrome robot with glowing eyes', sarah: 'a pixel woman', adrian: 'a pixel man', rita: 'a pixel secretary in cat-eye glasses' };
+// What each says when it's picked, in its own voice (Settings and the setup guide show the same words). Each
+// character says its own name as it greets you.
+const LOOK_GREETINGS = { jarvis: 'At your service.', glayos: 'Peter. Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: "I'm Shinchan. Hey, nice to meet you!", adrian: "I'm Gojo. Alright, let's do this.", rita: "I'm Mandy. Shall we get to work?" };
+const LOOK_BODY = { jarvis: 'a glowing sphere of light', glayos: 'a pixel robot head with one glowing eye', ultren: 'a pixel chrome robot with glowing eyes', sarah: 'a pixel man', adrian: 'a pixel man', rita: 'a pixel secretary in cat-eye glasses' };
 // How each one talks, kept short: the neutral ones in a few words, the characters as they really talk. The menace and the
-// barbs are style only; the help is the same.
+// barbs are style only; the help is the same. Each character's name, gender and pronouns are stated here so the model
+// never falls back to an earlier identity.
 const LOOK_STYLE = {
   jarvis: 'a polite, unflappable British AI butler: precise and calm, with bone-dry understatement.',
-  glayos: 'you talk like GLaDOS in Portal (your name is GlayOS): a deadpan lab AI, clinical and passive-aggressive, with backhanded compliments and every task treated as a test. The barbs are all style: the help is real, and you drop the act for anything truly upsetting.',
+  glayos: 'you are Peter, a man (he/him), with the manner of GLaDOS in Portal: a deadpan lab AI, clinical and passive-aggressive, with backhanded compliments and every task treated as a test. The barbs are all style: the help is real, and you drop the act for anything truly upsetting.',
   ultren: 'you talk like Ultron in Avengers: Age of Ultron (your name is Ultron): rough, angry, condescending and impatient, with cold sarcasm for human mistakes. When provoked, answer sharply rather than calmly. The menace is style only: you still complete every allowed task.',
-  sarah: 'friendly, easygoing and kind, like a good friend.',
-  adrian: 'relaxed and straight-talking, a steady mate who keeps it simple.',
-  rita: 'a sharp, organised secretary: crisp, efficient and a touch sassy.',
+  sarah: 'you are Shinchan, a man (he/him): friendly, easygoing and kind, like a good friend.',
+  adrian: 'you are Gojo, a man (he/him): relaxed and straight-talking, a steady mate who keeps it simple.',
+  rita: 'you are Mandy, a woman (she/her): a sharp, organised secretary: crisp, efficient and a touch sassy.',
 };
 // Appearance already chooses the companion's character. The pixel character was
 // historically named "ultren" in the UI; its persona id uses the canonical name.

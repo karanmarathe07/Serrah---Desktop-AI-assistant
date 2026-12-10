@@ -48,7 +48,8 @@
       let form = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('form')) || 'default', lastEnv = null;
       let userForm = form;
       // Look: 'jarvis' (jarvis/jarvis.js: a globe of points with a lit heart, and a HUD reticle at cursor size, the
-      // default) or a character from jarvis/people.js ('sarah', 'adrian', 'rita', 'ultren', 'glayos'). Moves, sizes and
+      // default) or a character from jarvis/people.js ('sarah' Shinchan, 'adrian' Gojo, 'rita' Mandy, 'ultren' Ultron,
+      // 'glayos' Peter; the keys are stable look ids). Moves, sizes and
       // everything else are shared. Any other look (a gone one) is JARVIS; 'classic', the goo blob and its arrow, is
       // only drawn when a page has no jarvis.js.
       const drawn = (l) => (l === 'jarvis' ? Jarvis.jarvis : Jarvis.people?.[l]);

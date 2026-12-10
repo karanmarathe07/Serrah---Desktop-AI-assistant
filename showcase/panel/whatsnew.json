@@ -181,7 +181,7 @@
       "date": "2026-11-18",
       "items": [
         { "kind": "new", "title": "Meet Ultron", "text": "A chrome machine with glowing eyes and a grand, dark wit. Try him in Appearance." },
-        { "kind": "new", "title": "Meet GlayOS", "text": "A one-eyed lab AI. Deadpan, clinical, and every task is a test." },
+        { "kind": "new", "title": "Meet Peter", "text": "A one-eyed lab AI. Deadpan, clinical, and every task is a test." },
         { "kind": "new", "title": "My face feels it", "text": "My face follows my voice: a grin when I'm glad, a frown when I'm sad." },
         { "kind": "new", "title": "Each look talks its way", "text": "Every look has its own way of talking now, not just its own voice." },
         { "kind": "new", "title": "Subagents", "text": "A crew of specialists I hand background work to. Thanks ihabfawaqa-hue!" },
@@ -301,7 +301,7 @@
       "items": [
         { "kind": "new", "title": "Gemini voices", "text": "I added Google's Gemini voices for your Roamie to talk with. Pick one in Voice." },
         { "kind": "new", "title": "VoiceStudio voices", "text": "Got the VoiceStudio app? Roamies can now use its voices, right on your computer." },
-        { "kind": "new", "title": "Meet Rita X", "text": "I added a new look called Rita X. Try her out in Appearance." },
+        { "kind": "new", "title": "Meet Mandy", "text": "I added a new look called Mandy. Try her out in Appearance." },
         { "kind": "fixed", "title": "Windows 11 tray icon stays put", "text": "Windows 11 kept hiding the icon. I pin it next to the clock now." }
       ]
     },

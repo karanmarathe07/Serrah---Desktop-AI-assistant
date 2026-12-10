@@ -1,7 +1,7 @@
-// Character looks for the sidekick: Sarah, Adrian, Rita X, Ultren and GlayOS. Each is a hologram
+// Character looks for the sidekick: Shinchan, Gojo, Mandy, Ultron and Peter. Each is a hologram
 // in the LED palette that fades out at the bottom like the JARVIS globe's projector, with a face that blinks,
-// follows the cursor, talks with the real voice level and acts out moods. Hair moves with the body: Sarah's long
-// hair sways, Adrian's quiff bounces, Rita's swept waves swing.
+// follows the cursor, talks with the real voice level and acts out moods. Hair moves with the body: Shinchan's long
+// hair sways, Gojo's quiff bounces, Mandy's swept waves swing.
 // 10-dither.js calls in here when the look is one of these, as it does jarvis.js. Pure drawing: it composes a
 // small grid of levels, then writes it through the kit's put.
 //
@@ -10,7 +10,7 @@
 // symmetrical, like a side parting). Letters are levels of the LED palette, 0 darkest to 4 brightest:
 //   h hair (1)  H hair shine (2)  s skin (3)  z skin shade (2)  c cloth (2)  C cloth shade (1)  k cloth light (3)
 //   w white (4)  t/T hair that swings (1/2)  0-4 that level.  The face (eyes, brows, mouth) is drawn over it.
-// over is drawn over the face (Rita's glasses): [row, column, levels, mirrored too]. mouths replaces the shared
+// over is drawn over the face (Mandy's glasses): [row, column, levels, mirrored too]. mouths replaces the shared
 // mouths for that size.
 (() => {
   const R = window.Jarvis;
@@ -24,7 +24,7 @@
     sarah: {
       L: {
         w: 29, cy: 14, fade: 5, eye: [2, 12], mouth: 18, blush: [6, 16], earring: [9, 15], tail: [11, 27],
-        // A side parting on her left: the fringe sweeps across and down over the other side.
+        // A side parting on his left: the fringe sweeps across and down over the other side.
         patch: [[7, 16, 'sss'], [8, 9, 'hhhhhh'], [8, 15, 'ssss'], [9, 8, 'hhhhh'], [10, 8, 'hhh'], [26, 14, '4']],
         rows: [
           '..........hhhhh', '........hhHHHHH', '......hhHHHhhhh', '.....hhHhhhhhhh', '....hhhhhhhhhhh', '....hhhhhhhhhhh',
@@ -69,7 +69,7 @@
         rows: ['...hhh', '..hhHH', '.hhhhh', '.hssss', 'zsssss', '.sssss', '.hhsss', '..hhhh', '..CCck'],
       },
     },
-    // Rita X: long waves swept over her right shoulder, bright cat-eye glasses, a drop earring on the bare side, a
+    // Mandy: long waves swept over her right shoulder, bright cat-eye glasses, a drop earring on the bare side, a
     // beauty mark, a narrow jaw and fuller lips; a blazer over an open blouse.
     rita: {
       L: {
@@ -130,7 +130,7 @@
         rows: ['...zsS', '.zshzS', '.zsszS', '.z00zS', '.zsszs', '..zsss', '...zss', '....hs', '.kCChs'],
       },
     },
-    // GlayOS: her front view, a tall white pill of a head with a dark visor slot and one glowing eye, grey flaps at its
+    // Peter: his front view, a tall white pill of a head with a dark visor slot and one glowing eye, grey flaps at its
     // sides, hanging from a dark cabled neck. No mouth: the eye does the talking.
     glayos: {
       L: {
@@ -328,7 +328,7 @@
           set(G, bx, yy, who === 'adrian' || who === 'ken' ? 1 : 2 - (brow ? 1 : 0));
         }
       }
-      // Blush: when happy (Sarah).
+      // Blush: when happy (Shinchan).
       if (a.blush && st.happy > 0.5) for (const s of [1, -1]) {
         const bx = x + s * a.blush[0] + lx, by = y + a.blush[1] + ly;
         if (size === 'L') { set(G, bx, by, 2); set(G, bx - s, by, 2); } else set(G, bx, by, 2);
@@ -351,8 +351,8 @@
         set(G, x - a.cx + i + n, y + j, +str[n]);
         if (both) set(G, x + a.cx - i - n, y + j, +str[n]);
       }
-      // Adrian's beard: a dark band round the jaw under the mouth, drawn after the mouth so the mouth stays clear.
-      // Sarah's stud earring, on the side her hair's tucked.
+      // Gojo's beard: a dark band round the jaw under the mouth, drawn after the mouth so the mouth stays clear.
+      // Shinchan's stud earring, on the side his hair's tucked.
       if (a.earring) { set(G, x + a.earring[0], y + a.earring[1], 4); }
       // Asleep: a small z rising beside the head.
       if (st.sleepy > 0.5 && size !== 'X') {

@@ -774,9 +774,10 @@
   R.notch = {
     enabled: false,
     get style() { return drop() ? 'drop' : 'spread'; },
-    // The name on the capsule: the look's own (JARVIS, Sarah, …).
+    // The name on the capsule: the look's own (JARVIS, Shinchan, …).
     set name(v) { $('.nc-mark').textContent = String(v || 'JARVIS'); if (st.open) apply(shape); },
-    // The look in the lens: 'jarvis' (also for any look that's gone) or a person ('sarah', 'adrian', 'rita', 'ultren', 'glayos').
+    // The look in the lens: 'jarvis' (also for any look that's gone) or a person ('sarah' Shinchan, 'adrian' Gojo,
+    // 'rita' Mandy, 'ultren' Ultron, 'glayos' Peter; the keys are stable look ids).
     set look(v) { st.look = String(v || 'jarvis'); jst.swing = null; },
     set style(v) {
       const d = v === 'drop';
