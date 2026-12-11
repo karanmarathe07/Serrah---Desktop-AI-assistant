@@ -402,10 +402,12 @@ cases('read-only loopholes', cmd, [
 }
 // Addresses off the public internet, however they're written, and links that use them.
 {
-  for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '100.64.1.1', '192.168.0.9', '172.20.0.1', '0.0.0.0', '::1', '::', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '[::ffff:a9fe:a9fe]', '224.0.0.1']) {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '100.64.1.1', '192.168.0.9', '172.20.0.1', '0.0.0.0', '::1', '::', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '[::ffff:a9fe:a9fe]', '224.0.0.1',
+    // NAT64 addresses carry an IPv4 address; the private ones stay private.
+    '64:ff9b::7f00:1', '64:ff9b::a9fe:a9fe', '64:ff9b::a00:1', '64:ff9b:1::1']) {
     if (!isPrivateAddress(ip)) failures.push(`isPrivateAddress: ${ip} should be private`);
   }
-  for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700::1111', '151.101.1.69']) if (isPrivateAddress(ip)) failures.push(`isPrivateAddress: ${ip} should be public`);
+  for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700::1111', '151.101.1.69', '64:ff9b::808:808', '64:ff9b::14cf:4955']) if (isPrivateAddress(ip)) failures.push(`isPrivateAddress: ${ip} should be public`);
   cases('urls by address', checkUrl, [['http://[::ffff:7f00:1]/', BLOCK], ['http://[::]/', BLOCK], ['http://100.64.0.1/', BLOCK], ['http://2130706433/', BLOCK], ['https://example.com/', SAFE]]);
 }
 if (failures.length) { console.error(failures.join('\n')); process.exit(1); }

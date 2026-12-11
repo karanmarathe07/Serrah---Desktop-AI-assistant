@@ -18,7 +18,7 @@ import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeat
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { declaredSkillTools, deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles, skillMetadata } from './skills.mjs';
-import { findExecutable, markDependencyVerification, skillReadiness, skillRuntimeEnabled, unverifiedDependencies } from './skilldeps.mjs';
+import { declaredExecutables, dependencyRecord, findExecutable, findExecutablePath, inspectNpmPostinstall, markDependencyVerification, parseVersionOutput, refreshExecutablePath, removeDependencyRecord, rollbackCommandFor, skillReadiness, skillRuntimeEnabled, unverifiedDependencies } from './skilldeps.mjs';
 
 /** Why an installed skill's text can't be used, naming the rule and line; '' when it can. Installing screened it once,
  *  but a file can change on disk, so reading it checks again. */
@@ -359,6 +359,39 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     if (skipAllow()) return true;
     const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"] }, ctx?.signal);
     return isYes(answer);
+  }
+
+  // Dependency prompts are never skipped by "Skip Allow prompts": installing or removing a program is a separate,
+  // explicit decision. A timeout, Stop, Esc or a rejected prompt all count as no.
+  async function askDependency(question, ctx, choices = ['Allow', "Don't allow"]) {
+    try { return await ask({ placeholder: question, choices }, ctx?.signal); }
+    catch (error) { if (ctx?.signal?.aborted || error?.name === 'AbortError') return null; throw error; }
+  }
+  // Shared by run_command and the dependency tools. Classification is always enforced; a dependency tool that has
+  // already shown the exact command and received an explicit yes does not ask a second time.
+  async function executeCommand(command, ctx, { approved = false } = {}) {
+    if (!allowActions()) throw new Error(actionsOff);
+    const cwd = fileDir() || workdir;
+    const v = classifyCommand(command, HOME, { exists: existsSync, cwd, own, readOnly: readOnly() });
+    if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason} Don't try to get around this; tell ${userName} what you wanted to do instead.`);
+    if (v.level === ASK && !approved && !(await confirm(`Run \`${command.length > 70 ? command.slice(0, 67) + '…' : command}\`?${v.reason ? ' ' + v.reason : ''}`, ctx))) {
+      throw new Error(`${userName} said no, so the command didn't run.`);
+    }
+    if (ctx?.signal?.aborted) throw new Error('Command cancelled before it started.');
+    const [sh, shArgs, shOpts] = shellFor(command);
+    const r = await run(sh, shArgs, { ...shOpts, cwd, signal: ctx?.signal, env: { ...process.env, ...GIT_SAFE } });
+    const out = clip((r.stdout + (r.stderr ? `\n[stderr]\n${r.stderr}` : '')).trim() || '(no output)', 12_000);
+    if (r.err && r.err.code !== 0) throw new Error(`Exit ${r.err.code ?? r.err.signal}\n${out}`);
+    return out;
+  }
+  const shortError = (error) => String(error?.message ?? error).replace(/\s+/g, ' ').trim().slice(0, 300);
+  async function verifyDependencyVersion(executable, ctx) {
+    await refreshExecutablePath();
+    if (!await findExecutablePath(executable)) throw new Error(`${executable} is missing from PATH.`);
+    const output = await executeCommand(`${executable} --version`, ctx, { approved: true });
+    const parsed = parseVersionOutput(output);
+    if (ctx?.signal?.aborted || !parsed) throw new Error('No version number was returned or verification was cancelled.');
+    return parsed.version;
   }
 
   // The automation browser (agent-browser): its own tools, only when a session is asked for (the chat and background
@@ -1039,25 +1072,22 @@ A drawing stays until the user clears it or the window changes; your next drawin
       name: 'run_command', description: `Run a shell command in ${where} (in the user's second brain instead, when one is set) and return its output.${process.platform === 'win32' ? ' By default it runs hidden in cmd.exe. Pass show: true when they want to watch it happen — "in front of me", "show me", "open the Kali terminal", "let me see it": the command then runs in a visible Kali Linux (WSL) window, in bash with Linux commands and /mnt/c/Users/name paths, and its output still comes back here; the window stays open for them afterwards. If they have not said which they want and it is not obvious, ask them: in the background, or in a Kali window in front of them.' : ''} Use it for what the other tools can't do (counting, sorting, wc, mdfind, git, moving or copying); to open a file, folder, app or link use the open tool, which needs no yes. Prefer write_file for creating or editing files (several files: one write_file call each, in the same turn); never edit with sed -i or tee, and never make files in a shell loop (for/while), which always needs a yes. A > redirect into a new file is fine; overwriting an existing file, and commands that change things, make the user confirm first, which is slow.`,
       parameters: z.object({ command: z.string(), show: z.boolean().optional() }), executionMode: 'sequential', timeoutMs: 190_000, // up to 2 min to answer, then the 60 s run
       execute: async ({ command, show }, ctx) => {
-        if (!allowActions()) throw new Error(actionsOff);
-        const cwd = fileDir() || workdir;
-        const v = classifyCommand(command, HOME, { exists: existsSync, cwd, own, readOnly: readOnly() });
-        if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason} Don't try to get around this; tell ${userName} what you wanted to do instead.`);
-        if (v.level === ASK && !(await confirm(`Run \`${command.length > 70 ? command.slice(0, 67) + '…' : command}\`?${v.reason ? ' ' + v.reason : ''}`, ctx))) {
-          throw new Error(`${userName} said no, so the command didn't run.`);
-        }
         // In front of them: a real Kali (WSL) window on Windows, with the output still coming back here.
         if (show && process.platform === 'win32') {
+          if (!allowActions()) throw new Error(actionsOff);
+          const cwd = fileDir() || workdir;
+          const v = classifyCommand(command, HOME, { exists: existsSync, cwd, own, readOnly: readOnly() });
+          if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason} Don't try to get around this; tell ${userName} what you wanted to do instead.`);
+          if (v.level === ASK && !(await confirm(`Run \`${command.length > 70 ? command.slice(0, 67) + '…' : command}\`?${v.reason ? ' ' + v.reason : ''}`, ctx))) {
+            throw new Error(`${userName} said no, so the command didn't run.`);
+          }
+          if (ctx?.signal?.aborted) throw new Error('Command cancelled before it started.');
           const r = await runInKaliWindow(command, { cwd });
           const out = clip((r.output || '(no output)').trim(), 12_000);
           if (!r.finished) return `Still running in the Kali window (it stays open; I stopped waiting after 2 minutes and only have its output so far):\n${out}`;
           return `${out}\n\n(ran in the Kali window)`;
         }
-        const [sh, shArgs, shOpts] = shellFor(command);
-        const r = await run(sh, shArgs, { ...shOpts, cwd, env: { ...process.env, ...GIT_SAFE } });
-        const out = clip((r.stdout + (r.stderr ? `\n[stderr]\n${r.stderr}` : '')).trim() || '(no output)', 12_000);
-        if (r.err && r.err.code !== 0) throw new Error(`Exit ${r.err.code ?? r.err.signal}\n${out}`);
-        return out;
+        return executeCommand(command, ctx);
       },
     },
     // GG Coder's own web tools: search with a side search or keyless engines, pages as Markdown with offset to read on.
@@ -1234,8 +1264,12 @@ A drawing stays until the user clears it or the window changes; your next drawin
         const refusal = skillRefusal(s.text);
         if (refusal) throw new Error(`The installed skill ${s.slug} can't run: ${refusal}`);
         const unverified = report && !file ? await unverifiedDependencies(s.slug) : [];
-        if (unverified.length) return `Skill ${s.slug} needs setup. These dependencies have not passed verification: ${unverified.join(', ')}. Follow the publisher's setup instructions and use verify_skill_dependency after fixing them.`;
-        if (report?.issues.length && !file) { skills.diagnostic?.('skill_load_result', { skill: s.slug, status: 'needs_setup', issues: report.issues.length }); return `Skill ${s.slug} needs setup. ${report.issues.join(' ')} ${report.setupUrl || report.missingEnv.length ? 'Use setup_skill_authentication for provider setup.' : ''} ${report.installs.length ? 'Use setup_skill_dependency for a supported installation with user approval.' : 'Check the publisher’s installation instructions with the user and recheck after setup.'}`; }
+        if (unverified.length) return `Skill ${s.slug} needs setup. These dependencies have not passed verification: ${unverified.join(', ')}. Fix them with the publisher's instructions, then use verify_skill_dependency; use rollback_skill_dependency to remove a failed attempt.`;
+        if (report?.issues.length && !file) {
+          const manual = (report.manual ?? []).slice(0, 3).join(' ');
+          skills.diagnostic?.('skill_load_result', { skill: s.slug, status: 'needs_setup', issues: report.issues.length });
+          return `Skill ${s.slug} needs setup. ${report.issues.join(' ')} ${manual} ${report.setupUrl || report.missingEnv.length ? 'Use setup_skill_authentication for provider setup.' : ''} ${report.installs.length ? 'Use setup_skill_dependency for a supported installation with explicit user approval.' : 'Check the publisher’s installation instructions with the user and recheck after setup.'}`.replace(/\s+/g, ' ').trim();
+        }
         if (file) {
           const text = readSkillFile(s.slug, file);
           if (text == null) throw new Error(`${s.slug} has no file ${file}. Its files: ${skillFiles(s.slug).join(', ') || 'none'}.`);
@@ -1282,6 +1316,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
         }
         for (const [i, report] of readiness.entries()) {
           if (report.issues.length) done[i] += ` — setup needed: ${report.issues.join(' ')}`;
+          if (report.manual?.length) done[i] += ` — manual setup: ${report.manual.slice(0, 2).join(' ')}`;
           if (report.authentication.length || report.authenticationMentioned) done[i] += ' — sign-in may be required; use setup_skill_authentication for the publisher’s instructions. Keep credentials out of chat.';
         }
         skills.changed?.(null);
@@ -1289,7 +1324,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
       },
     }, ...(skillRuntimeEnabled() ? [{
         name: 'setup_skill_dependency',
-        description: 'Install a declared npm, Homebrew, Python wheel or Windows package for an installed skill. Shows the installation and version-check commands for approval, then checks the executable.',
+        description: 'Install a declared npm, Homebrew, pip, uv, Go or winget package for an installed skill. Shows the exact installation and version-check commands for explicit approval, then discovers the executable and verifies its version. Never runs npm post-install scripts and never marks a dependency ready without a passing version check.',
         parameters: z.object({ name: z.string().min(1).max(60), executable: z.string().min(1).max(100) }),
         executionMode: 'sequential', timeoutMs: 190_000,
         execute: async ({ name, executable }, ctx) => {
@@ -1299,29 +1334,54 @@ A drawing stays until the user clears it or the window changes; your next drawin
           const refusal = skillRefusal(skill.text);
           if (refusal) throw new Error(`The installed skill ${skill.slug} can't run: ${refusal}`);
           const metadata = skillMetadata(skill.text);
+          await refreshExecutablePath();
+          const record = await dependencyRecord(skill.slug, executable);
+          const present = await findExecutable(executable);
+          // Duplicate prevention: never install a second copy over one that already verified.
+          if (present && record?.status === 'verified') return `${executable} is already available${record.version ? ` (version ${record.version})` : ''}; nothing was installed.`;
+          if (present && record?.status === 'pending') throw new Error(`${executable} is present but has a pending verification. Use verify_skill_dependency to check it, or rollback_skill_dependency to remove it.`);
+          if (present) return `${executable} is already available; nothing was installed. Use verify_skill_dependency if the skill still needs a version check.`;
           const report = await skillReadiness(metadata, tools);
           const plan = report.installs.find((item) => item.executable === executable);
-          if (!plan) throw new Error('No supported installation plan for that executable.');
-          const commandTool = tools.find((tool) => tool.name === 'run_command');
+          if (!plan) {
+            const manual = report.manualInstalls.find((item) => item.executable === executable);
+            throw new Error(manual?.reason || 'No supported installation plan for that executable.');
+          }
+          // npm installs always use --ignore-scripts. If the package needs a post-install download (xurl, for
+          // example), do not install a broken shim: tell the user how to install it themselves instead.
+          if (plan.manager === 'npm' && process.env.JARVIS_SKILL_DEPS_PREFLIGHT !== '0') {
+            const scripts = await inspectNpmPostinstall(plan.package);
+            if (scripts.known && scripts.scripts.length) {
+              throw new Error(`${plan.package} declares ${scripts.scripts.join(', ')} install script${scripts.scripts.length === 1 ? '' : 's'}. Serrah won't run post-install scripts, so nothing was installed. Install ${executable} yourself from the publisher (for example with npm in your own terminal), then use verify_skill_dependency.`);
+            }
+          }
           // This approval is required even when the user normally skips Allow prompts.
-          if (!installApproved(await ask({ placeholder: `Install dependency for ${skill.slug}? ${plan.command} Then verify it with ${executable} --version.`, choices: ['Install', "Don't install"] }, ctx?.signal))) {
-            throw new Error('Dependency installation cancelled.');
-          }
-          await markDependencyVerification(skill.slug, executable, false);
-          await commandTool.execute({ command: plan.command }, ctx);
-          const refreshed = await skillReadiness(metadata, tools);
-          if (!await findExecutable(executable)) throw new Error(`Installation ran, but ${executable} is still missing from PATH.`);
+          const answer = await askDependency(`Install dependency for ${skill.slug}? ${plan.command} Then verify it with ${executable} --version.${plan.rollbackCommand ? ` If verification fails you can ask me to roll it back with: ${plan.rollbackCommand}.` : ''}`, ctx, ['Install', "Don't install"]);
+          if (!installApproved(answer)) throw new Error('Dependency installation cancelled; nothing was installed.');
+          if (ctx?.signal?.aborted) throw new Error('Dependency installation cancelled; nothing was installed.');
+          await markDependencyVerification(skill.slug, executable, false, { manager: plan.manager, package: plan.package, command: plan.command });
           try {
-            await commandTool.execute({ command: `${executable} --version` }, ctx);
+            await executeCommand(plan.command, ctx, { approved: true });
           } catch (error) {
-            throw new Error(`${executable} was installed but its version check failed. Follow the publisher's setup instructions. ${String(error?.message ?? error).slice(0, 300)}`);
+            throw new Error(`Installation did not complete, so ${executable} is not ready.${plan.rollbackCommand ? ` To undo a partial install: ${plan.rollbackCommand}.` : ''} ${shortError(error)}`.trim());
           }
-          await markDependencyVerification(skill.slug, executable, true);
-          return `${executable} is available and its version check succeeded. ${refreshed.issues.join(' ')}`.trim();
+          await refreshExecutablePath();
+          if (!await findExecutablePath(executable)) {
+            throw new Error(`Installation ran, but ${executable} is still missing from PATH.${plan.rollbackCommand ? ` To undo it: ${plan.rollbackCommand}.` : ''} Follow the publisher's setup instructions, then use verify_skill_dependency.`);
+          }
+          let version;
+          try {
+            version = await verifyDependencyVersion(executable, ctx);
+          } catch (error) {
+            throw new Error(`${executable} was installed but its version check failed, so Serrah has not marked it ready.${plan.rollbackCommand ? ` To undo it: ${plan.rollbackCommand}.` : ''} ${shortError(error)}`.trim());
+          }
+          await markDependencyVerification(skill.slug, executable, true, { manager: plan.manager, package: plan.package, command: plan.command, version });
+          const refreshed = await skillReadiness(metadata, tools);
+          return `${executable} is available (version ${version}) and its version check succeeded.${refreshed.issues.length ? ` ${refreshed.issues.join(' ')}` : ''}`;
         },
     }, {
       name: 'verify_skill_dependency',
-      description: 'After the user fixes an unverified skill dependency, ask permission to run its version check and update its readiness.',
+      description: 'After a dependency is installed or fixed, ask permission to run its version check and update its readiness. Also works for a manual install when the executable is declared by the skill.',
       parameters: z.object({ name: z.string().min(1).max(60), executable: z.string().min(1).max(100) }),
       executionMode: 'sequential', timeoutMs: 70_000,
       execute: async ({ name, executable }, ctx) => {
@@ -1330,12 +1390,52 @@ A drawing stays until the user clears it or the window changes; your next drawin
         if (!skill) throw new Error(`No skill called "${name}".`);
         const refusal = skillRefusal(skill.text);
         if (refusal) throw new Error(`The installed skill ${skill.slug} can't run: ${refusal}`);
-        if (!(await unverifiedDependencies(skill.slug)).includes(executable)) throw new Error('This dependency does not have a pending verification.');
-        if (!await findExecutable(executable)) throw new Error(`${executable} is missing from PATH.`);
-        if (!isYes(await ask({ placeholder: `Verify dependency for ${skill.slug}? Run ${executable} --version.`, choices: ['Allow', "Don't allow"] }, ctx?.signal))) throw new Error('Dependency verification cancelled.');
-        await tools.find((tool) => tool.name === 'run_command').execute({ command: `${executable} --version` }, ctx);
-        await markDependencyVerification(skill.slug, executable, true);
-        return `${executable} passed its version check.`;
+        const metadata = skillMetadata(skill.text);
+        if (!declaredExecutables(metadata).has(executable)) throw new Error(`${executable} is not declared by ${skill.slug}.`);
+        await refreshExecutablePath();
+        const record = await dependencyRecord(skill.slug, executable);
+        if (!await findExecutablePath(executable)) throw new Error(`${executable} is missing from PATH.`);
+        if (record?.status === 'verified') return `${executable} was already verified${record.version ? ` (version ${record.version})` : ''}.`;
+        const plan = (await skillReadiness(metadata, tools)).installs.find((item) => item.executable === executable) ?? null;
+        const answer = await askDependency(`Verify dependency for ${skill.slug}? Run ${executable} --version.`, ctx);
+        if (!isYes(answer)) throw new Error('Dependency verification cancelled; it is still unverified.');
+        if (ctx?.signal?.aborted) throw new Error('Dependency verification cancelled; it is still unverified.');
+        let version;
+        try {
+          version = await verifyDependencyVersion(executable, ctx);
+        } catch (error) {
+          throw new Error(`${executable} did not pass its version check. ${shortError(error)}`);
+        }
+        await markDependencyVerification(skill.slug, executable, true, { manager: plan?.manager ?? record?.manager, package: plan?.package ?? record?.package, command: plan?.command ?? record?.command, version });
+        const report = await skillReadiness(metadata, tools);
+        return `${executable} passed its version check (version ${version}).${report.issues.length ? ` Still needed: ${report.issues.join(' ')}` : ''}`;
+      },
+    }, {
+      name: 'rollback_skill_dependency',
+      description: 'Remove a dependency that an installation or failed verification left behind. Shows the exact uninstall command for explicit approval, then clears the pending record. Go installs have no supported automatic rollback.',
+      parameters: z.object({ name: z.string().min(1).max(60), executable: z.string().min(1).max(100) }),
+      executionMode: 'sequential', timeoutMs: 190_000,
+      execute: async ({ name, executable }, ctx) => {
+        if (!allowActions()) throw new Error(actionsOff);
+        const skill = readSkill(name);
+        if (!skill) throw new Error(`No skill called "${name}".`);
+        const refusal = skillRefusal(skill.text);
+        if (refusal) throw new Error(`The installed skill ${skill.slug} can't run: ${refusal}`);
+        const record = await dependencyRecord(skill.slug, executable);
+        if (!record) throw new Error(`${executable} has no recorded dependency for ${skill.slug}, so there is nothing to roll back.`);
+        const command = rollbackCommandFor(record);
+        if (!command) throw new Error(`Automatic rollback is not supported for ${record.manager || 'this installer'}. Remove ${executable} the same way you installed it (for Go, delete it from GOBIN).`);
+        const answer = await askDependency(`Remove dependency for ${skill.slug}? ${command}`, ctx);
+        if (!isYes(answer)) throw new Error('Dependency rollback cancelled; nothing was removed.');
+        if (ctx?.signal?.aborted) throw new Error('Dependency rollback cancelled; nothing was removed.');
+        try {
+          await executeCommand(command, ctx, { approved: true });
+        } catch (error) {
+          throw new Error(`Rollback did not complete; ${executable} is still recorded as ${record.status}. ${shortError(error)}`);
+        }
+        await removeDependencyRecord(skill.slug, executable);
+        await refreshExecutablePath();
+        return `Rolled back ${executable} for ${skill.slug}. It is no longer marked ready.${await findExecutable(executable) ? ' Another copy is still present on PATH; it has not been marked ready.' : ''}`;
       },
     }, {
       name: 'setup_skill_authentication',

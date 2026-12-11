@@ -527,6 +527,17 @@ export function checkOpen(target, home, { executable = false } = {}) {
 
 const PRIVATE_HOST = /^(localhost|.*\.local|.*\.internal|0\.0\.0\.0|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|\[?::1\]?|\[?f[cd][0-9a-f:]*\]?|\[?fe80:[0-9a-f:]*\]?)$/i;
 
+/** The eight 16-bit groups of an IPv6 address, or null. */
+function ipv6Groups(value) {
+  const halves = value.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (![...left, ...right].every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  const groups = halves.length === 2 ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
+  return groups.length === 8 ? groups.map((g) => parseInt(g, 16)) : null;
+}
+
 /** An IP address that isn't on the public internet: this computer, the local network, link-local (cloud metadata),
  *  carrier-grade NAT, multicast and reserved ranges, also written as IPv4 inside IPv6 (::ffff:127.0.0.1). */
 export function isPrivateAddress(ip) {
@@ -540,7 +551,17 @@ export function isPrivateAddress(ip) {
       || (b0 === 192 && (b1 === 168 || (b1 === 0 && Number(v4[3]) === 0))) || (b0 === 198 && (b1 === 18 || b1 === 19)) || b0 >= 224;
   }
   if (!a.includes(':')) return false;
-  return a === '::' || a === '::1' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a) || /^ff/.test(a) || /^64:ff9b:/.test(a) || /^0*:/.test(a) && /^[0:]*(:1)?$/.test(a);
+  const groups = ipv6Groups(a);
+  if (groups) {
+    // 64:ff9b:1::/48 is local-use NAT64 (RFC 8215): never public.
+    if (groups[0] === 0x64 && groups[1] === 0xff9b && groups[2] === 1) return true;
+    // The well-known NAT64 prefix 64:ff9b::/96 carries a public IPv4 address, so judge that address instead.
+    // On IPv6-only and DNS64 networks public names resolve to these, e.g. 64:ff9b::808:808 is 8.8.8.8.
+    if (groups[0] === 0x64 && groups[1] === 0xff9b && [2, 3, 4, 5].every((i) => groups[i] === 0)) {
+      return isPrivateAddress(`${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`);
+    }
+  }
+  return a === '::' || a === '::1' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a) || /^ff/.test(a) || /^0*:/.test(a) && /^[0:]*(:1)?$/.test(a);
 }
 
 /** web_fetch: public web pages only, so a web page can't steer Sidekick into the user's router or local apps.
