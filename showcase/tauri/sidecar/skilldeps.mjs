@@ -101,6 +101,10 @@ export async function skillReadiness(metadata, tools, options = {}) {
     } else if (item.manager === 'pip' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*==\d+(?:\.\d+){1,3}$/.test(pkg)) {
       const python = result.platform === 'win32' ? 'python' : 'python3';
       command = python + ' -m pip install --user --only-binary=:all: --no-input ' + pkg;
+    } else if (item.manager === 'uv' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*==\d+(?:\.\d+){1,3}$/.test(pkg)) {
+      command = 'uv tool install --only-binary :all: ' + pkg;
+    } else if (item.manager === 'go' && /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}\/[A-Za-z0-9._~+\/-]+@v\d+\.\d+\.\d+$/.test(pkg) && !pkg.includes('..') && !pkg.includes('//')) {
+      command = 'go install ' + pkg;
     } else if (item.manager === 'winget' && result.platform === 'win32' && /^[A-Za-z0-9]+(?:\.[A-Za-z0-9_-]+)+$/.test(pkg) && typeof item.version === 'string' && /^\d+(?:\.\d+){1,3}$/.test(item.version)) {
       command = 'winget install --source winget --exact --id ' + pkg + ' --version ' + item.version;
     }

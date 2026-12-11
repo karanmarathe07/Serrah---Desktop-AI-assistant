@@ -1046,6 +1046,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
         if (v.level === ASK && !(await confirm(`Run \`${command.length > 70 ? command.slice(0, 67) + '…' : command}\`?${v.reason ? ' ' + v.reason : ''}`, ctx))) {
           throw new Error(`${userName} said no, so the command didn't run.`);
         }
+        if (ctx?.signal?.aborted) throw new Error('Command cancelled before it started.');
         // In front of them: a real Kali (WSL) window on Windows, with the output still coming back here.
         if (show && process.platform === 'win32') {
           const r = await runInKaliWindow(command, { cwd });
@@ -1054,7 +1055,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
           return `${out}\n\n(ran in the Kali window)`;
         }
         const [sh, shArgs, shOpts] = shellFor(command);
-        const r = await run(sh, shArgs, { ...shOpts, cwd, env: { ...process.env, ...GIT_SAFE } });
+        const r = await run(sh, shArgs, { ...shOpts, cwd, signal: ctx?.signal, env: { ...process.env, ...GIT_SAFE } });
         const out = clip((r.stdout + (r.stderr ? `\n[stderr]\n${r.stderr}` : '')).trim() || '(no output)', 12_000);
         if (r.err && r.err.code !== 0) throw new Error(`Exit ${r.err.code ?? r.err.signal}\n${out}`);
         return out;
@@ -1307,12 +1308,14 @@ A drawing stays until the user clears it or the window changes; your next drawin
           if (!installApproved(await ask({ placeholder: `Install dependency for ${skill.slug}? ${plan.command} Then verify it with ${executable} --version.`, choices: ['Install', "Don't install"] }, ctx?.signal))) {
             throw new Error('Dependency installation cancelled.');
           }
+          if (ctx?.signal?.aborted) throw new Error('Dependency installation cancelled.');
           await markDependencyVerification(skill.slug, executable, false);
           await commandTool.execute({ command: plan.command }, ctx);
           const refreshed = await skillReadiness(metadata, tools);
           if (!await findExecutable(executable)) throw new Error(`Installation ran, but ${executable} is still missing from PATH.`);
           try {
-            await commandTool.execute({ command: `${executable} --version` }, ctx);
+            const version = await commandTool.execute({ command: `${executable} --version` }, ctx);
+            if (ctx?.signal?.aborted || !/\d/.test(version) || version === '(no output)') throw new Error('No version was returned or verification was cancelled.');
           } catch (error) {
             throw new Error(`${executable} was installed but its version check failed. Follow the publisher's setup instructions. ${String(error?.message ?? error).slice(0, 300)}`);
           }
@@ -1333,7 +1336,9 @@ A drawing stays until the user clears it or the window changes; your next drawin
         if (!(await unverifiedDependencies(skill.slug)).includes(executable)) throw new Error('This dependency does not have a pending verification.');
         if (!await findExecutable(executable)) throw new Error(`${executable} is missing from PATH.`);
         if (!isYes(await ask({ placeholder: `Verify dependency for ${skill.slug}? Run ${executable} --version.`, choices: ['Allow', "Don't allow"] }, ctx?.signal))) throw new Error('Dependency verification cancelled.');
-        await tools.find((tool) => tool.name === 'run_command').execute({ command: `${executable} --version` }, ctx);
+        if (ctx?.signal?.aborted) throw new Error('Dependency verification cancelled.');
+        const version = await tools.find((tool) => tool.name === 'run_command').execute({ command: `${executable} --version` }, ctx);
+        if (ctx?.signal?.aborted || !/\d/.test(version) || version === '(no output)') throw new Error('No version was returned or verification was cancelled.');
         await markDependencyVerification(skill.slug, executable, true);
         return `${executable} passed its version check.`;
       },

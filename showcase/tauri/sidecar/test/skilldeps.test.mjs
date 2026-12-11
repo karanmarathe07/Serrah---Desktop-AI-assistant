@@ -18,6 +18,13 @@ const plan = await skillReadiness({ metadata: { serrah: {
   ],
 } } }, [], { find: async () => false });
 assert.deepEqual(plan.installs, [{ executable: 'report-cli', command: 'npm install --global --ignore-scripts @example/report-cli@1.2.3' }]);
+const extra = await skillReadiness({ metadata: { serrah: { commands: ['gocli', 'uvcli'], install: [
+  { manager: 'go', package: 'example.com/project/cmd/gocli@v1.2.3', command: 'gocli' },
+  { manager: 'go', package: 'example.com/project@latest', command: 'gocli' },
+  { manager: 'uv', package: 'uvcli==1.2.3', command: 'uvcli' },
+  { manager: 'uv', package: 'uvcli==1.2.3;evil', command: 'uvcli' },
+] } } }, [], { find: async () => false });
+assert.deepEqual(extra.installs.map((x) => x.command), ['go install example.com/project/cmd/gocli@v1.2.3', 'uv tool install --only-binary :all: uvcli==1.2.3']);
 
 const setupReport = await skillReadiness({ metadata: { serrah: { commands: ['thing'], setupUrl: 'https://example.org/setup',
   install: [
@@ -98,8 +105,8 @@ try {
   const installed = 'serrah-test-installed-cli';
   const npm = path.join(bin, process.platform === 'win32' ? 'npm.cmd' : 'npm');
   const script = process.platform === 'win32'
-    ? `@echo off\r\necho @echo off>"%~dp0${installed}.cmd"\r\n`
-    : `#!/bin/sh\nprintf '#!/bin/sh\\n' > "$(dirname "$0")/${installed}"\nchmod +x "$(dirname "$0")/${installed}"\n`;
+    ? `@echo off\r\necho @echo 1.0.0>"%~dp0${installed}.cmd"\r\n`
+    : `#!/bin/sh\nprintf '#!/bin/sh\\necho 1.0.0\\n' > "$(dirname "$0")/${installed}"\nchmod +x "$(dirname "$0")/${installed}"\n`;
   await fs.writeFile(npm, script, { mode: 0o700 });
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${oldPath}`;
