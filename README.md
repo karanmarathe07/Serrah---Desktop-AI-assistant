@@ -22,24 +22,26 @@
 
 </div>
 
+This project builds on [Jarvis by EricTechPro](https://github.com/EricTechPro/jarvis) and Roamies. Original credits and third-party licenses are retained in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Install
 
 macOS and Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.sh | bash
+curl -fsSL https://raw.githubusercontent.com/karanmarathe07/Serrah---Desktop-AI-assistant/main/get.sh | bash
 ```
 
 Windows (PowerShell):
 
 ```powershell
-curl.exe -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
+curl.exe -fsSL https://raw.githubusercontent.com/karanmarathe07/Serrah---Desktop-AI-assistant/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
 ```
 
 Build from source instead:
 
 ```bash
-git clone https://github.com/EricTechPro/jarvis.git
+git clone https://github.com/karanmarathe07/Serrah---Desktop-AI-assistant.git
 cd jarvis/showcase/tauri
 (cd sidecar && npm ci && npm test)
 ./build.sh
@@ -130,6 +132,8 @@ Risky things start off. Defaults:
 ## Settings
 
 - Starters to copy into `~/Jarvis/Data/settings.json` (keys stay in the keychain): [Classic](docs/settings.classic.example.json), [Live](docs/settings.live.example.json)
+- The experimental skill runtime is enabled by setting `JARVIS_SKILL_RUNTIME=1` in the environment before starting Jarvis. Remove the variable and restart to return to the existing skill behavior. Installed skills remain available.
+- Extended compatibility checks use declared requirements in `metadata.serrah` or `metadata.openclaw`. Supported npm, Homebrew, Python and Windows package installation plans require user approval. npm installation scripts are disabled. Authentication setup opens a declared HTTPS setup page after approval or guides the user to the publisher's instructions. Skills may require additional manual setup.
 
 ---
 
@@ -141,6 +145,6 @@ Risky things start off. Defaults:
 - License: [AGPL-3.0](LICENSE). Share source if you ship changes
 - Other licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
-<sub>Art by Ken Kai. Not affiliated with Marvel, Disney or Valve. [Takedown request](https://github.com/EricTechPro/jarvis/issues)</sub>
+<sub>Art by Ken Kai. Not affiliated with Marvel, Disney or Valve. [Takedown request](https://github.com/karanmarathe07/Serrah---Desktop-AI-assistant/issues)</sub>
 
 <p align="center"><sub>Made by Eric Tech</sub></p>

@@ -1,6 +1,6 @@
 // Hybrid models: which kind of job a request is, and which model it should run on (route.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy } from '../route.mjs';
+import { findModelByName, findModelMention, hybridOn, isChitchat, isQuickComputerAction, jobKinds, kindOfTool, parseSpec, pickHeavy } from '../route.mjs';
 
 const no = () => false; // the agent check: not under test here
 const kinds = (t) => jobKinds(t, { agentCheck: no });
@@ -31,6 +31,15 @@ for (const t of ['how are you today?', 'tell me a joke', "what's the capital of 
   assert.deepEqual(kinds(t), [], String(t));
 }
 assert.ok(isChitchat('Thanks.') && isChitchat('yes') && !isChitchat('yes, then run the tests'));
+
+// A one-step desktop request can skip automatic reasoning; anything with a
+// second action must retain it so planning and confirmations stay reliable.
+assert.ok(isQuickComputerAction('Open Slack'));
+assert.ok(isQuickComputerAction('take a screenshot of my screen'));
+assert.ok(isQuickComputerAction('show me my front window'));
+assert.ok(!isQuickComputerAction('Open Slack and send the draft'));
+assert.ok(!isQuickComputerAction('Open Slack, then read my messages'));
+assert.ok(!isQuickComputerAction('Fix the bug in Slack'));
 
 // Background agents use wantsAgent (agents.mjs)
 assert.equal(jobKinds('send an agent to research dentist chairs')[0], 'agents');

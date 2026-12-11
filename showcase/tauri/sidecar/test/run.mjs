@@ -52,10 +52,20 @@ const FIRST = [
 ];
 const all = readdirSync(dir).filter((f) => f.endsWith('.test.mjs'));
 const order = [...FIRST.filter((f) => all.includes(f)), ...all.filter((f) => !FIRST.includes(f)).sort()];
+const keepGoing = process.argv.includes('--keep-going');
+const failed = [];
 for (const f of order) {
   // Each file gets its own home folder, so no test ever reads or migrates the real ~/.gg or ~/Jarvis.
   const data = mkdtempSync(path.join(os.tmpdir(), 'jarvis-test-'));
   const r = spawnSync(process.execPath, [path.join(dir, f)], { stdio: 'inherit', env: { ...process.env, HOME: data, USERPROFILE: data } });
   rmSync(data, { recursive: true, force: true });
-  if (r.status !== 0) { console.error(`\n${f} failed`); process.exit(r.status ?? 1); }
+  if (r.status !== 0) {
+    console.error(`\n${f} failed`);
+    if (!keepGoing) process.exit(r.status ?? 1);
+    failed.push(f);
+  }
+}
+if (failed.length) {
+  console.error(`Failed tests: ${failed.join(', ')}`);
+  process.exitCode = 1;
 }

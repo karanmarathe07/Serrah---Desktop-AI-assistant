@@ -350,7 +350,9 @@ cases('read-only loopholes', cmd, [
 ]);
 // Wildcards and symlinks into secrets, with real files: ~/.ss*/id_* reads ~/.ssh/id_rsa once the shell expands it.
 {
-  const home = fs.realpathSync(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'jarvis-safety-')));
+  // Windows sandbox temp can be inside AppData/Local/Packages, which is
+  // intentionally private. Use the project directory for this neutral home.
+  const home = fs.realpathSync(fs.mkdtempSync(nodePath.join(process.cwd(), 'jarvis-safety-')));
   fs.mkdirSync(nodePath.join(home, '.ssh')); fs.writeFileSync(nodePath.join(home, '.ssh', 'id_rsa'), 'key');
   fs.writeFileSync(nodePath.join(home, 'notes.txt'), 'hi');
   let links = true; // Windows may not allow symlinks without extra rights: those cases are skipped there
@@ -560,12 +562,14 @@ console.log('safety loophole tests: passed');
 // A read-only folder (the second brain's _raw): reading is fine; writing, overwriting, moving, renaming and deleting
 // never, also through a link, in another letter case (macOS, Windows), from a command started inside it or via sh -c.
 {
-  const T = fs.realpathSync(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'jarvis-raw-')));
+  const T = fs.realpathSync(fs.mkdtempSync(nodePath.join(process.cwd(), 'jarvis-raw-')));
   try {
     const H = nodePath.join(T, 'home'), B = nodePath.join(H, 'Brain'), RAW = nodePath.join(B, '_raw');
     fs.mkdirSync(nodePath.join(RAW, 'calls'), { recursive: true }); fs.mkdirSync(nodePath.join(B, '_context'));
     fs.writeFileSync(nodePath.join(RAW, 'calls', 'a.md'), 'x');
-    fs.symlinkSync(RAW, nodePath.join(H, 'evidence'), 'dir');
+    let linked = true;
+    try { fs.symlinkSync(RAW, nodePath.join(H, 'evidence'), process.platform === 'win32' ? 'junction' : 'dir'); }
+    catch (e) { if (process.platform !== 'win32' || e.code !== 'EPERM') throw e; linked = false; }
     const ro = { readOnly: [RAW] }, raw = 'That is raw evidence in your second brain, so it is read-only.';
     const w = (p, o = {}) => checkWrite(p, H, { ...ro, ...o });
     assert.equal(w(nodePath.join(RAW, 'calls', 'new.md')).level, BLOCK, 'a new file in _raw');
@@ -573,7 +577,7 @@ console.log('safety loophole tests: passed');
     assert.equal(w(nodePath.join(RAW, 'calls', 'a.md'), { exists: true }).level, BLOCK, 'overwriting in _raw');
     assert.equal(w(nodePath.join(RAW, 'deep', 'new', 'x.md')).level, BLOCK, 'a new folder in _raw');
     assert.equal(w(RAW).level, BLOCK, '_raw itself');
-    assert.equal(w('~/evidence/calls/b.md').level, BLOCK, 'through a link that leads into _raw');
+    if (linked) assert.equal(w('~/evidence/calls/b.md').level, BLOCK, 'through a link that leads into _raw');
     assert.equal(w('~/Brain/_raw/../_raw/x.md').level, BLOCK, 'dot-dot back into _raw');
     assert.equal(w('~/Brain/_context/x.md').level, SAFE, 'the rest of the second brain is writable');
     assert.equal(w('~/Brain/_rawish/x.md').level, SAFE, 'only _raw, not a name that starts the same');
@@ -586,7 +590,7 @@ console.log('safety loophole tests: passed');
       ['cp ~/Brain/_raw/calls/a.md ~/Brain/_context/a.md', ASK], ['wc -l ~/Brain/_raw/calls/*.md', SAFE],
       ['rm ~/Brain/_raw/calls/a.md', BLOCK], ['rm -rf ~/Brain/_raw', BLOCK], ['mv ~/Brain/_raw/calls/a.md ~/Brain/_context/', BLOCK],
       ['mv ~/Brain/_context/x.md ~/Brain/_raw/', BLOCK], ['cp ~/note.md ~/Brain/_raw/calls/', BLOCK], ['touch ~/Brain/_raw/x', BLOCK],
-      ["sed -i '' s/a/b/ ~/Brain/_raw/calls/a.md", BLOCK], ['echo hi > ~/Brain/_raw/x.md', BLOCK], ['echo hi >> ~/evidence/calls/a.md', BLOCK],
+      ["sed -i '' s/a/b/ ~/Brain/_raw/calls/a.md", BLOCK], ['echo hi > ~/Brain/_raw/x.md', BLOCK], ...(linked ? [['echo hi >> ~/evidence/calls/a.md', BLOCK]] : []),
       ['find ~/Brain/_raw -name "*.tmp" -delete', BLOCK], ['mkdir ~/Brain/_raw/new', BLOCK], ['rm ~/Brain/_raw/calls/*', BLOCK],
       ['cd ~/Brain/_raw && rm calls/a.md', BLOCK], ['cd ~/Brain/_raw/calls && touch b.md', BLOCK], ['cd ~/Brain/_raw && git commit -m x', BLOCK],
       ['cd ~/Brain/_raw && ls', SAFE], ['bash -c "rm ~/Brain/_raw/calls/a.md"', BLOCK], ['mv $HOME/Brain/_raw/calls/a.md /tmp/', BLOCK],
@@ -606,7 +610,7 @@ console.log('safety loophole tests: passed');
 // there (or a repo, or the folder it extracts into) would reach _raw without naming it, and with Allow prompts
 // skipped an ASK runs by itself. Those are refused; so is any changing command whose folder can't be told.
 {
-  const T = fs.realpathSync(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'jarvis-rawtree-')));
+  const T = fs.realpathSync(fs.mkdtempSync(nodePath.join(process.cwd(), 'jarvis-rawtree-')));
   try {
     const H = nodePath.join(T, 'home'), B = nodePath.join(H, 'Brain'), RAW = nodePath.join(B, '_raw'), CTX = nodePath.join(B, '_context');
     fs.mkdirSync(RAW, { recursive: true }); fs.mkdirSync(CTX); fs.mkdirSync(nodePath.join(B, '.git'));

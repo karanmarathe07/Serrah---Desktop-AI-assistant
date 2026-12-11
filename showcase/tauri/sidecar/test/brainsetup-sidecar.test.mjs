@@ -16,6 +16,11 @@ function start(home) {
   const data = path.join(home, 'data');
   const env = { ...process.env, HOME: home, USERPROFILE: home, JARVIS_DATA_DIR: data };
   for (const k of Object.keys(env)) if (/_API_KEY$|^JARVIS_HANDS$|^JARVIS_AGENT$/.test(k)) delete env[k];
+  // Isolate registry-based Desktop discovery from the signed-in Windows profile.
+  if (process.platform === 'win32') {
+    for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+    env.PATH = path.dirname(process.execPath);
+  }
   const child = spawn(process.execPath, [SIDEKICK], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const out = [], waiters = [];
   let buf = '', err = '';

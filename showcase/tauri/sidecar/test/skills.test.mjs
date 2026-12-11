@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-skills-test-'));
 process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.JARVIS_DATA_DIR;
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -32,10 +33,52 @@ const again = await K.saveSkill({ name: 'export-figma-frames', description: 'Fra
 assert.equal(again.created, false);
 assert.equal(K.listSkills().length, 1);
 assert.match(K.readSkill('export-figma-frames').steps, /3x/);
+// Supporting files must not escape the installed skill via a symlink.
+{
+  const outside = path.join(TMP, 'outside.txt');
+  const link = path.join(K.SKILLS_DIR, s.slug, 'escape.txt');
+  fs.writeFileSync(outside, 'outside content');
+  try { fs.symlinkSync(outside, link); assert.equal(K.readSkillFile(s.slug, 'escape.txt'), null); }
+  catch (e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e; }
+}
 
 // A hand-written SKILL.md with plain or quoted values reads too.
 assert.deepEqual(K.parseSkillFile("---\nname: tidy\ndescription: 'Tidy the Desktop'\n---\nMove files.", 'x'), { name: 'tidy', description: 'Tidy the Desktop', steps: 'Move files.' });
 assert.equal(K.parseSkillFile('Just steps.', 'fallback').name, 'fallback');
+assert.equal(K.parseSkillFile('---\nname: tidy\ndescription: "Tidy:\\n  files"\n---\nMove files.').description, 'Tidy: files');
+{
+  const metadata = K.skillMetadata('---\nname: combined\nmetadata:\n  openclaw:\n    requires:\n      bins: [node]\n---\nUse Node.');
+  assert.deepEqual(metadata.metadata.openclaw.requires.bins, ['node']);
+  assert.throws(() => K.skillMetadata('---\na: &base value\nb: *base\n---\nSteps.'));
+  const catalog = [
+    { slug: 'browser-test', description: 'Test browser pages' },
+    { slug: 'email-summary', description: 'Summarize email messages' },
+    { slug: 'invoice-export', description: 'Export invoices' },
+  ];
+  assert.match(K.skillIndex(catalog), /browser-test: Test browser pages/);
+  assert.match(K.skillIndex(catalog), /email-summary: Summarize email messages/);
+  const local = fs.mkdtempSync(path.resolve('.skill-import-test-'));
+  process.on('exit', () => fs.rmSync(local, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(local, 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(local, 'SKILL.md'), '---\nname: local-script\ndescription: Generate a local report\n---\nSee scripts/report.mjs.');
+  fs.writeFileSync(path.join(local, 'scripts', 'report.mjs'), 'console.log(42);');
+  if (process.platform !== 'win32') fs.chmodSync(path.join(local, 'scripts', 'report.mjs'), 0o700);
+  fs.mkdirSync(path.join(local, 'assets'));
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGU8AAAAASUVORK5CYII=', 'base64');
+  fs.writeFileSync(path.join(local, 'assets', 'dot.png'), image);
+  fs.writeFileSync(path.join(local, 'assets', 'fake.png'), 'invalid');
+  const { skills: [skill] } = await K.fetchSkills(local, { local: true });
+  await K.installSkill(skill);
+  if (process.platform !== 'win32') assert.ok(fs.statSync(path.join(K.SKILLS_DIR, skill.slug, 'scripts', 'report.mjs')).mode & 0o100);
+  assert.equal(K.readSkillFile(skill.slug, 'scripts/report.mjs'), 'console.log(42);');
+  assert.deepEqual(fs.readFileSync(path.join(K.SKILLS_DIR, skill.slug, 'assets/dot.png')), image);
+  assert.match(K.readSkillFile(skill.slug, 'assets/dot.png'), /Binary asset/);
+  assert.equal(K.readSkillFile(skill.slug, 'assets/fake.png'), null);
+  const script = spawnSync(process.execPath, [path.join(K.SKILLS_DIR, skill.slug, 'scripts', 'report.mjs')], { encoding: 'utf8' });
+  assert.equal(script.status, 0, script.stderr);
+  assert.equal(script.stdout.trim(), '42');
+  await K.deleteSkill(skill.slug);
+}
 
 // Keys and tokens never land in a skill.
 await K.saveSkill({ name: 'post to api', description: 'Post the report.', steps: 'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz" https://x.test?api_key=sk-abcdefghijklmnopqrstuv' });
@@ -119,10 +162,43 @@ console.log('skills ok');
   const top = (await K.fetchSkills('https://github.com/o/top', { get })).skills[0];
   assert.equal(top.slug, 'top-skill');
   assert.deepEqual(top.files.map((f) => f.path).sort(), ['notes.txt', 'references/a.md'], 'a skill at the top brings its folders, not the repo\'s code');
+  const scopedGet = async (url) => {
+    if (url.endsWith('/git/trees/main')) return { tree: [{ type: 'tree', path: 'skills', sha: 'one' }], truncated: true };
+    if (url.endsWith('/git/trees/one')) return { tree: [{ type: 'tree', path: 'pdf', sha: 'two' }] };
+    if (url.endsWith('/git/trees/two?recursive=1')) return { tree: [{ type: 'blob', path: 'SKILL.md' }, { type: 'blob', path: 'references/forms.md', size: 20 }] };
+    return get(url);
+  };
+  const scoped = (await K.fetchSkills('https://github.com/o/multi/tree/main/skills/pdf', { get: scopedGet })).skills[0];
+  assert.deepEqual(scoped.files.map((f) => f.path), ['references/forms.md'], 'a folder is fetched without a truncated recursive root tree');
   await assert.rejects(K.fetchSkills('https://example.com/page', { get }), /web page, not a skill/);
   await assert.rejects(K.fetchSkills('https://github.com/o/none', { get }), /404/);
 
   // Installed as its own folder, files and all; screened first; installing again replaces it.
+  const png = Buffer.from('89504e470d0a1a0a0000', 'hex');
+  const remoteGet = async (url, options) => {
+    if (url.endsWith('?recursive=1')) return { tree: [
+      { type: 'blob', path: 'SKILL.md' }, { type: 'blob', path: 'assets/image.png', size: png.length },
+    ] };
+    if (url.endsWith('assets/image.png')) { assert.equal(options.binary, true); return png; }
+    if (url.endsWith('SKILL.md')) return md('remote-images', 'Image assets');
+    return { default_branch: 'main' };
+  };
+  const remote = (await K.fetchSkills('o/images', { local: true, get: remoteGet })).skills[0];
+  assert.deepEqual(remote.files, [{ path: 'assets/image.png', bytes: png }]);
+  const priorityGet = async (url) => {
+    if (url.endsWith('?recursive=1')) return { tree: [
+      { type: 'blob', path: 'SKILL.md' },
+      { type: 'blob', path: 'assets/large.png', size: K.MAX_INSTALL_BYTES - 500 },
+      { type: 'blob', path: 'references/guide.md', size: 1000 },
+    ] };
+    if (url.endsWith('SKILL.md')) return md('prioritized', 'Prioritize useful instructions');
+    if (url.endsWith('references/guide.md')) return 'x'.repeat(1000);
+    if (url.endsWith('assets/large.png')) return png;
+    return { default_branch: 'main' };
+  };
+  const prioritized = (await K.fetchSkills('o/priority', { local: true, get: priorityGet })).skills[0];
+  assert.deepEqual(prioritized.files.map((f) => f.path), ['references/guide.md']);
+  assert.equal(prioritized.skipped, 1);
   const r = await K.installSkill(one[0]);
   assert.equal(r.slug, 'pdf'); assert.ok(r.created);
   assert.equal(K.readSkill('pdf').description, 'Fill and read PDF forms over two lines');

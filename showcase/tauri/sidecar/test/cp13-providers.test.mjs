@@ -69,7 +69,7 @@ const callbacks = (log) => ({ onOpenUrl: (u) => log.push(['open', u]), onStatus:
   const ac = new AbortController();
   const p = signInWithClaudeCode(auth, callbacks([]), claudeOpts(ac.signal));
   setTimeout(() => ac.abort(), 100);
-  await assert.rejects(p, /cancelled/i);
+  await assert.rejects(p, (error) => error?.name === 'AbortError' || /cancelled/i.test(error?.message));
   assert.equal(await auth.hasClaudeCodeLogin(), false);
 }
 

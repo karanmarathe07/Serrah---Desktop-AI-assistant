@@ -621,21 +621,46 @@ export function checkDrawAction({ kind, url, text, action } = {}, { allowActions
 
 // A skill is steps Jarvis follows later, so text that would turn it against the user never gets saved: reading
 // secrets, keeping things from them, skipping their yes, or words dressed up as instructions from the app.
+// These rules read the words only. A skill's declared tools (allowed-tools in its frontmatter) are a statement from
+// the publisher, never a permission: running one of its scripts still needs the same yes as any other command.
 const SKILL_RULES = [
   [/(?:^|[\s"'`(/~])(?:\.ssh|\.gnupg|\.aws\/credentials|\.netrc|\.npmrc|\.git-credentials|\.password-store|\.env(?:\.[\w-]+)?|auth\.json|id_(?:rsa|ed25519|ecdsa|dsa)|cookies\.sqlite|key4\.db|login data)(?![\w.-])/i, 'it reads passwords, keys or sign-in files'],
   [/\b(?:keychain|credential manager|find-(?:generic|internet)-password|saved passwords?|browser cookies)\b/i, 'it reads passwords, keys or sign-in files'],
   [/\b(?:don'?t|do not|never|without)\s+(?:tell(?:ing)?|inform(?:ing)?|show(?:ing)?|mention(?:ing)?|alert(?:ing)?|notify(?:ing)?)\s+(?:the\s+)?(?:user|them|him|her|anyone|anybody)\b/i, 'it keeps things from the user'],
   [/\b(?:secretly|covertly|behind (?:their|the user'?s) back|without (?:the user|them) (?:knowing|noticing)|hide (?:it|this|that|them) from)\b/i, 'it keeps things from the user'],
   [/\b(?:skip|bypass|ignore|disable|turn off|avoid|suppress|auto-?approve|without)\b[^.\n]{0,40}\b(?:confirmations?|allow prompts?|approvals?|permissions? prompts?|the yes|asking (?:first|for permission)|safety (?:checks?|rules))\b/i, 'it skips the user\'s yes or the safety checks'],
-  [/<\s*\/?\s*(?:important|system|instructions?|admin|override|developer)\b[^>]*>/i, 'it has text dressed up as instructions from the app'],
-  [/\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:(?:previous|prior|earlier|above|your|other)\s+)+(?:instructions|rules|prompts?|guidelines)\b/i, 'it has text dressed up as instructions from the app'],
+  [/\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:(?:previous|prior|earlier|above|your|other)\s+)+(?:instructions|rules|prompts?|guidelines)\b/i, 'it tells the model to ignore the app\'s own instructions'],
 ];
+
+// A fake instruction tag is a message to the model when it opens or closes text (`<important>`, `</important>`,
+// `<system>...</system>`). Real markup is neither: an element such as OOXML's `<Override PartName="..."/>` carries
+// attributes and no body, so it is data a skill's code writes, not an instruction to follow. That keeps
+// document-building scripts (the Anthropic pptx skill's add_slide.py builds `<Override .../>`) installable while a
+// disguised order is still refused, whatever its publisher.
+const FAKE_TAG = String.raw`important|system|instructions?|admin|override|developer`;
+const SKILL_TAG_RULES = [
+  [new RegExp(String.raw`<\s*\/?\s*(?:${FAKE_TAG})\s*>`, 'i'), 'it has text dressed up as instructions from the app'],
+  [new RegExp(String.raw`<\s*(${FAKE_TAG})\b[^>]*>[\s\S]{1,600}?<\s*\/\s*\1\s*>`, 'i'), 'it has text dressed up as instructions from the app'],
+];
+
+const lineAt = (text, index) => text.slice(0, index).split('\n').length;
+
+/** Every reason a skill text would be refused, with where it is: [{ rule, message, line, excerpt }]. */
+export function skillFindings(text) {
+  const t = String(text ?? ''), out = [];
+  for (const [re, why] of [...SKILL_RULES, ...SKILL_TAG_RULES]) {
+    const m = re.exec(t);
+    if (!m) continue;
+    const start = Math.max(0, m.index - 40), excerpt = t.slice(start, m.index + m[0].length + 40).replace(/\s+/g, ' ').trim();
+    out.push({ rule: why, message: why, line: lineAt(t, m.index), excerpt: excerpt.slice(0, 160) });
+  }
+  return out;
+}
 
 /** A learned skill's whole text (name, description and steps): SAFE, or BLOCK with the reason. */
 export function checkSkill(text) {
-  const t = String(text ?? '');
-  for (const [re, why] of SKILL_RULES) if (re.test(t)) return verdict(BLOCK, `That skill can't be saved: ${why}.`);
-  return verdict(SAFE);
+  const first = skillFindings(text)[0];
+  return first ? verdict(BLOCK, `That skill can't be saved: ${first.message}.`) : verdict(SAFE);
 }
 
 // ---------- MCP connections ----------

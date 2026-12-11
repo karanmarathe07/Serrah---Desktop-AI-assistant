@@ -111,7 +111,7 @@ assert.match(tools, /when \$\{userName\} says "remember how to do this"/, 'save_
 // Connections: add_connection's description says how to find and add a server and that keys come through the chat
 // input; the live state lists them.
 const mcpSrc = readFileSync(fileURLToPath(new URL('../mcp.mjs', import.meta.url)), 'utf8');
-assert.match(mcpSrc, /search the web for "<service> MCP server", prefer the service's own remote https address[^`]*Never ask for a key in your reply/, 'add_connection says how to connect something');
+assert.match(mcpSrc, /search the web for "<service> MCP server", prefer the service's own remote https address[^`]*Never ask for a key or secret in your reply/, 'add_connection says how to connect something');
 assert.ok(!/^Connections: /m.test(side), 'no second copy of it in the prompt');
 assert.match(side, /- Connections \(connection_tools shows a server's tools, use_connection calls one\)/, 'the live state lists the connections');
 assert.match(side, /A skill is installed with install_skill, never add_connection\./, 'a skill is not a connection');

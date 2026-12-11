@@ -136,7 +136,7 @@ for (const { skipAllow, answer, runs, asks } of [
   const { t, brain } = setup({ tools });
   await brain.start();
   const s = t.calls[0];
-  callTool(s, 'rm1', 'run_command', { command: 'rm -f x.txt' });
+  callTool(s, 'rm1', 'run_command', { command: process.platform === 'win32' ? 'del x.txt' : 'rm -f x.txt' });
   await until(() => responses(s).length);
   const [r] = responses(s);
   assert.equal(r.id, 'rm1');

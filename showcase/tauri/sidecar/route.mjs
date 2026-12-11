@@ -42,6 +42,21 @@ export const JOB_PATTERNS = {
 const CHITCHAT = /^\s*(thanks?( you)?|thx|ok(ay)?|cool|nice|great|got it|perfect|awesome|yes|yep|yeah|no|nope|sure|stop|never ?mind|good|hi|hello|hey)\b[\s.!?]*$/i;
 export const isChitchat = (text) => CHITCHAT.test(String(text ?? ''));
 
+/**
+ * Requests that can be completed with one deterministic desktop action.  They do
+ * not benefit from model reasoning: the model still sees the normal tool schema,
+ * but can emit the tool call immediately.  Deliberately keep this narrow so a
+ * multi-step instruction such as "open Mail and send..." retains the user's
+ * configured thinking level.
+ */
+export function isQuickComputerAction(text) {
+  const t = String(text ?? '').trim();
+  if (!t || /\b(?:and|then|after|before|if|when)\b/i.test(t)) return false;
+  return /^(?:please\s+)?(?:open|launch|switch to|close|quit)\s+(?:the\s+|my\s+)?[\w .-]{1,70}[.!?]?$/i.test(t)
+    || /^(?:please\s+)?(?:take\s+)?(?:a\s+)?screenshot(?:\s+of(?:\s+my)?\s+(?:screen|desktop|window))?[.!?]?$/i.test(t)
+    || /^(?:please\s+)?(?:look at|read|show me)\s+(?:my\s+)?(?:screen|desktop|front window)[.!?]?$/i.test(t);
+}
+
 /** The kinds of job a request looks like, in JOB_KINDS order. System lines ("(Reminder…)") and chit-chat are none. */
 export function jobKinds(text, { agentCheck = wantsAgent } = {}) {
   const t = String(text ?? '').trim();
