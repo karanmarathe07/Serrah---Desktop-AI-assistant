@@ -49,7 +49,7 @@ const frameLevel = (data) => {
  * the tools and what they returned), for the memory pass Classic runs when a conversation ends; only when he said
  * enough (MIN_LEARN_CHARS), and never when the app quits.
  */
-export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
+export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, onClose = () => {}, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
   let brain = null, call = 0, capturing = false, opening = false;
   let ready = false, pending = []; // ready: the call is up; pending: crops waiting for it
   let turn = null; // her reply on screen: { shown, speech }
@@ -99,6 +99,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     endTurn();
     speechId = null;
     ui({ kind: 'live', state: 'closed' });
+    try { onClose(); } catch { /* observation only: never block a hang-up */ }
   };
 
   function onEvent(me, e) {

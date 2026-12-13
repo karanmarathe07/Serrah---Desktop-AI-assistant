@@ -110,6 +110,10 @@ export function firstFree(order, limits) {
   return { pick: null, skipped };
 }
 
+export function recoveryModel(order, limits, { toolStarted = false, retries = 0 } = {}) {
+  return toolStarted || retries >= 2 ? null : firstFree(order, limits).pick;
+}
+
 /** "4:10 pm", or "tomorrow 9:00 am" past midnight: for telling the user when it resets. */
 export function untilWords(ms, now = Date.now()) {
   if (!Number.isFinite(ms)) return '';

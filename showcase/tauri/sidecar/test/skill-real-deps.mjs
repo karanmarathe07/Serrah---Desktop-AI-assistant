@@ -39,7 +39,8 @@ try {
     const report = await skillReadiness(skillMetadata(skill.text), tools);
     assert.ok(report.installs.some((item) => item.executable === name), `${name} installer was detected`);
     if (name === 'mcporter') {
-      assert.match(await call('setup_skill_dependency', { name, executable: name }), /version \d+\.\d+.*version check succeeded/);
+      assert.match(await call('use_skill', { name }), /needs setup/);
+      assert.match(await call('use_skill', { name, recover: true }), /^Skill mcporter:/);
       const record = await dependencyRecord(name, name);
       assert.equal(record.status, 'verified');
       assert.match(record.version, /^\d+\.\d+/);

@@ -63,6 +63,8 @@
       for (const r of Jarvis.homeRects?.() ?? []) grown(r);
       const capsule = Jarvis.notchTakes?.() ? Jarvis.notchRect?.() : null;
       if (capsule) grown(capsule);
+      const activity = Jarvis.activityRect?.();
+      if (activity) grown(activity);
       // Sampled a little past the canvas: hit areas can reach beyond what's drawn.
       const box = Jarvis.hitBox();
       if (box) rects.push(...Jarvis.hitRects(Jarvis.hitTest, [box[0] - 48, box[1] - 48, box[2] + 96, box[3] + 96]));
@@ -532,6 +534,7 @@
   window.__jarvisHost = (m) => {
     Jarvis.wake?.(); // the frame loop naps while the sidekick is hidden
     if (m.kind === 'speech') { Jarvis.voiceOut?.handle(m); return; } // plays on, even while it changes screens
+    if (m.kind === 'execution_activity') { Jarvis.executionActivity?.update(m); return; }
     if (held) { held.q.push(m); return; }
     if (m.kind === 'notch') { if (Jarvis.notch) { Jarvis.notch.enabled = !!m.on; if (m.style) Jarvis.notch.style = m.style; if (!m.on) Jarvis.notch.close(); } return; }
     if (m.kind === 'sound') { if (Jarvis.sfx) Jarvis.sfx.enabled = m.on; return; }

@@ -230,7 +230,7 @@ try {
   try {
     await installSkill({ slug: 'approved-report', name: 'approved-report', files: [], text: `---\nname: approved-report\nmetadata:\n  serrah:\n    commands: [${installed}]\n    install:\n      - manager: npm\n        package: report-cli@1.2.3\n        command: ${installed}\n---\nGenerate a report.` });
     const approved = toolsFor(['Install'], { createTools });
-    assert.match(await approved.tools.find((t) => t.name === 'setup_skill_dependency').execute({ name: 'approved-report', executable: installed }), /version 1\.0\.0.*version check succeeded/);
+    assert.match(await approved.tools.find((t) => t.name === 'use_skill').execute({ name: 'approved-report', recover: true }), /^Skill approved-report:/);
     const record = await dependencyRecord('approved-report', installed);
     assert.equal(record.status, 'verified');
     assert.equal(record.version, '1.0.0');

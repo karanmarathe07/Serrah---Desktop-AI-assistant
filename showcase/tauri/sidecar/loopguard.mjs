@@ -69,6 +69,44 @@ const REASONS = [
   [/no text field called|no dropdown called/, 'no_field'],
 ];
 const reasonOf = (msg) => REASONS.find(([re]) => re.test(msg))?.[1] ?? 'error';
+// Only inspection calls with no page mutation are eligible for automatic retry.
+const RETRYABLE_INSPECTIONS = new Set(['browser_snapshot', 'browser_get', 'browser_console', 'browser_errors', 'browser_network']);
+const TRANSIENT_FAILURE = /\b(?:ECONNRESET|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT|EPIPE)\b|socket hang up|connection (?:reset|closed)|temporarily unavailable/i;
+const UNSAFE_FAILURE = /said no|declin(?:ed|e)|reject(?:ed|ion)|cancel(?:led|ed|ation)?|abort|permission|denied|blocked|unauthori[sz]ed/i;
+function classifyFailure(error) {
+  const message = String(error?.message ?? error);
+  const code = error?.code ?? error?.cause?.code ?? '';
+  const detail = `${code} ${message}`;
+  if (/said no|declin(?:ed|e)|\buser rejected\b|cancel(?:led|ed|ation)?|AbortError/i.test(detail) || error?.name === 'AbortError') return 'intervention';
+  if (/permission|denied|blocked|switched off|unauthori[sz]ed|\b(?:EACCES|EPERM)\b/i.test(detail)) return 'permission';
+  if (/\bETIMEDOUT\b|timed? ?out/i.test(detail) || error?.name === 'TimeoutError') return 'timeout';
+  if (/executable missing|command not found|missing from PATH|not recognized as an internal/i.test(detail)) return 'dependency';
+  if (/invalid argument|invalid tool parameters|needs a selector|needs the attribute name/i.test(detail) || error?.name === 'ZodError') return 'arguments';
+  if (TRANSIENT_FAILURE.test(detail) || /network|fetch failed|ENOTFOUND/i.test(detail)) return 'network';
+  return 'tool';
+}
+async function runInspection(run, receiver, args, ctx, name, log, id, recovery) {
+  for (let attempt = 1; ; attempt++) {
+    if (attempt > 1) ctx?.signal?.throwIfAborted();
+    try {
+      return await run.call(receiver, args, ctx);
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      const detail = `${error?.code ?? error?.cause?.code ?? ''} ${message}`;
+      if (attempt >= 3 || recovery.retries >= 6 || ctx?.signal?.aborted || !RETRYABLE_INSPECTIONS.has(name) || args?.clear || UNSAFE_FAILURE.test(detail) || !TRANSIENT_FAILURE.test(detail)) throw error;
+      recovery.retries++;
+      log('recovery_attempt', { id, name, attempt, reason: 'transient_connection' });
+      await new Promise((resolve, reject) => {
+        const signal = ctx?.signal;
+        const timer = setTimeout(done, 150 * 2 ** (attempt - 1));
+        function done() { signal?.removeEventListener('abort', cancel); resolve(); }
+        function cancel() { clearTimeout(timer); signal?.removeEventListener('abort', cancel); reject(signal.reason ?? new Error('Cancelled')); }
+        if (signal?.aborted) cancel();
+        else signal?.addEventListener('abort', cancel, { once: true });
+      });
+    }
+  }
+}
 // The tools whose error wording is Jarvis's own, with what came off the screen or from the model always in quotes.
 // Not run_command or the web tools: their errors carry command output and page text.
 const SCREEN_TOOLS = new Set(['act_in_app', 'read_window', 'take_screenshot', 'list_windows', 'draw']);
@@ -97,15 +135,35 @@ const harmless = (args) => Array.isArray(args?.steps) && args.steps.length > 0 &
  *  current request's number (a Classic message or a Live turn); the repeat count starts over with each new one.
  *  goals: also stop failing act_in_app by goal and count (GOAL_LIMIT, FAIL_LIMIT); off for the operator agent, whose
  *  whole job is one request. */
-export function guardTools(tools, { log = () => {}, request = () => 0, goals = false } = {}) {
+export function guardTools(tools, { log = () => {}, activity = null, request = () => 0, goals = false, journal } = {}) {
+  const observer = log;
   let last = null; // the latest call that ran in this request: { key, sig, same, req }
   let fails = { req: null, n: 0, by: new Map(), free: 0 }; // failed act_in_app calls this request, in all and by goal
   const lastSig = new Map(); // tool name → its latest result's digest
+  const exitCodeOf = (error) => { const m = String(error?.message ?? '').match(/^Exit (-?\d+)\b/); return m ? Number(m[1]) : undefined; };
+  const outputOf = (error) => { const s = String(error?.message ?? ''); const i = s.indexOf('\n'); return i >= 0 ? s.slice(i + 1) : ''; };
+  let recovery;
   for (const t of tools) {
     const run = t.execute;
     if (typeof run !== 'function' || run.guarded) continue;
     t.execute = async function execute(args, ctx) {
       const key = actionKey(t.name, args), id = ctx?.toolCallId, t0 = Date.now(), req = request();
+      // The daily log and the execution trace get the same milestones; only the trace gets bounded, sanitized previews
+      // of a terminal command's output (execution-trace.mjs removes secrets again on its side).
+      const log = (kind, data, extra) => {
+        const payload = { ...data, turn: req };
+        try { observer(kind, payload); } catch {}
+        // The trace also gets the call's arguments, so its title can say what the tool is really doing; the sanitizer
+        // keeps only allowlisted fields from them.
+        if (activity) { try { activity(kind, { ...payload, ...(extra ?? {}), args }); } catch {} }
+      };
+      if (!recovery || recovery.req !== req) recovery = { req, held: new Set(), calls: 0, retries: 0 };
+      const current = recovery;
+      const fingerprint = digest(key);
+      if (current.held.has(fingerprint) || (goals && ++current.calls > 60)) {
+        log('tool_outcome', { id, name: t.name, ok: false, reason: 'recovery_stop' });
+        throw new Error('Stopped this recovery. Check the previous outcome and ask the user before taking another action.');
+      }
       if (last && last.req !== req) last = null;
       if (last?.key === key && last.same >= LOOP_LIMIT && !LOOKS.has(t.name)) {
         log('tool_outcome', { id, name: t.name, ok: false, reason: 'loop_guard', same: last.same });
@@ -123,18 +181,38 @@ export function guardTools(tools, { log = () => {}, request = () => 0, goals = f
         throw new Error(STUCK_MESSAGE);
       }
       if (goals && stuck && goal === AT) fails.pixels++;
+      const cancelledBeforeCall = ctx?.signal?.aborted;
+      const terminal = t.name === 'run_command' ? { command: args?.command } : null;
+      try { log('tool_started', { id, name: t.name }, terminal); } catch {}
       let raw, err = null;
-      try { raw = await run.call(this, args, ctx); } catch (e) { err = e; }
+      let receipt;
+      try {
+        if (journal) {
+          ctx?.signal?.throwIfAborted();
+          receipt = await journal.begin(t.name, args, `${t.name}|${JSON.stringify(sorted(args ?? {}))}`, req);
+          ctx?.signal?.throwIfAborted();
+        }
+        raw = await runInspection(run, this, args, ctx, t.name, log, id, current);
+      } catch (e) { err = e; }
+      const failure = err ?? (raw?.isError === true ? new Error(signalOf(raw) || 'Tool reported failure') : null);
+      if (receipt) {
+        try { await journal.settle(receipt, failure || ctx?.signal?.aborted ? 'failed' : 'completed'); }
+        catch { log('recovery_checkpoint_error', { id, name: t.name }); }
+      }
+      const category = failure && classifyFailure(failure);
+      const inspection = RETRYABLE_INSPECTIONS.has(t.name) && !args?.clear;
+      if (!cancelledBeforeCall && (category === 'intervention' || (!inspection && (ctx?.signal?.aborted || category === 'network' || category === 'timeout')))) current.held.add(fingerprint);
       if (ctx?.signal?.aborted) log('tool_outcome', { id, name: t.name, ok: false, reason: 'aborted', ms: Date.now() - t0 });
       else {
-        const blind = !err && saysNothing(t.name, raw);
-        const sig = err ? `error:${digest(err?.message ?? err)}` : digest(signalOf(raw));
+        const blind = !failure && saysNothing(t.name, raw);
+        const sig = failure ? `error:${digest(failure.message ?? failure)}` : digest(signalOf(raw));
         const prev = blind ? null : lastSig.get(t.name);
         const same = !blind && last?.key === key && last.sig === sig ? last.same + 1 : 1;
         last = { key, sig, same, req };
-        if (!err && !blind) lastSig.set(t.name, sig);
+        if (!failure && !blind) lastSig.set(t.name, sig);
         const msg = String(err?.message ?? err);
-        log('tool_outcome', { id, name: t.name, ok: !err, changed: err || prev == null ? null : sig !== prev, same, ms: Date.now() - t0, ...(err ? { reason: reasonOf(msg), ...(SCREEN_TOOLS.has(t.name) ? { error: errorText(msg) } : {}) } : {}) });
+        const preview = terminal ? { ...terminal, exitCode: failure ? exitCodeOf(failure) : 0, output: failure ? (exitCodeOf(failure) !== undefined ? outputOf(failure) : '') : (typeof raw === 'string' ? raw : '') } : undefined;
+        log('tool_outcome', { id, name: t.name, ok: !failure, changed: failure || prev == null ? null : sig !== prev, same, ms: Date.now() - t0, ...(failure ? { reason: reasonOf(String(failure.message ?? failure)), category, ...(SCREEN_TOOLS.has(t.name) ? { error: errorText(msg) } : {}) } : {}) }, preview);
       }
       // A goal that worked starts over (every page of a wizard ends in "Next": one goal, many pages). A check that
       // stopped the call before anything ran (ranNothing: the screenshot was out of date) isn't a try at it, for the first RAN_NOTHING_FREE in a request.

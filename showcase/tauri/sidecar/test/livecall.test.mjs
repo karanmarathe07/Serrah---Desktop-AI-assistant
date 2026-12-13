@@ -400,9 +400,9 @@ const setup = ({ tools = [], key = 'k', answer = null, newTurn, now } = {}) => {
   assert.match(lp, /\$\{live \? LIVE_VOICE_LINE\(\) : VOICE_OK \? `- Voice: /, 'Live has its own Voice line');
   assert.match(src, /toClassic: \(\) => switchVoiceMode\('classic'\),/, "the error card's Switch to Classic is the same switch");
   // One path starts a request in both modes: Classic per message, Live per turn of theirs in the call.
-  assert.match(src, /const startRequest = \(\) => \(requestNo = nextTurn\(\)\);/);
+  assert.match(src, /const startRequest = \(mode = 'classic'\) => \{[^\n]*requestNo = nextTurn\(\);[^\n]*executionTrace\.begin\(requestNo, mode\);[^\n]*return requestNo; \};/, 'one path starts a request and opens its trace');
   assert.match(src, /const turn = startRequest\(\);/, 'Classic starts its request through it');
-  assert.match(src.slice(src.indexOf('const liveCall = createLiveCall(')), /^[^]{0,900}newTurn: startRequest,/, 'Live starts each turn through it');
+  assert.match(src.slice(src.indexOf('const liveCall = createLiveCall(')), /newTurn: \(\) => \{\s*const turn = startRequest\('live'\);/, 'Live starts each turn through it');
 }
 
 { // "Hey Jarvis" right after a hang-up doesn't open a new call while her last words may still be coming out of the

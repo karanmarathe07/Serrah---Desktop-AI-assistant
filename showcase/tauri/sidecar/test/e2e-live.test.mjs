@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withRealBrowser, withResetBrowser } from './reset-browser.mjs';
 
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-e2e-live-')));
 process.env.HOME = process.env.USERPROFILE = tmp;
@@ -76,7 +77,9 @@ let allowAnswer = null; const allowAsked = [];
 let liveCall = null;
 // Wired the way sidekick.mjs wires it: while a call is open, draw's lines are said by her and its overlay segments
 // are held by the call until her voice for them starts.
+let inspectBrowser;
 const made = createTools({
+  browser: { snapshot: (args) => inspectBrowser.snapshot(args), get: (...args) => inspectBrowser.get(...args) },
   allowActions: () => actionsOn, ask: async (q) => { allowAsked.push(q?.placeholder); return allowAnswer ?? true; }, openUrl: noop, onCommitments: noop, showList: async () => { lists.push('shown'); }, fmtWhen: String, commitmentsText: () => '', userName: 'Eric',
   speak: (line) => (liveCall?.open ? liveCall.say(line) : false),
   ui: (m) => {
@@ -98,7 +101,8 @@ const mgr = createAgents({
     if (e.type === 'done' || e.type === 'fail' || e.type === 'gone') onEnd?.(e);
   },
 });
-const tools = [...guardTools(made.tools, { log: (k, o) => outcomes.push(o) }), ...mgr.tools];
+let request = 0;
+const tools = [...guardTools(made.tools, { log: (k, o) => outcomes.push(o), request: () => request }), ...mgr.tools];
 
 // Gemini's side of the socket (copied from test/livecall.test.mjs).
 const sessions = [];
@@ -209,6 +213,40 @@ await cp('CP-4 web_search answers the call; web_fetch blocks this computer and t
   const q = await call('web_search', { query: 'Jarvis menu bar assistant' }, 15_000);
   assert.ok(q.output !== undefined || q.error !== undefined, 'web_search answers the Live call');
   assert.ok(fetched.every((u) => !/127\.0\.0\.1|localhost/.test(u)));
+});
+
+await cp('browser inspection recovers after a real connection reset', async () => {
+  await withResetBrowser(async (browser) => {
+    inspectBrowser = browser;
+    const result = await call('browser_snapshot', {});
+    assert.match(JSON.stringify(result), /Inspection recovered/);
+    assert.ok(outcomes.some((event) => event.name === 'browser_snapshot' && event.reason === 'transient_connection'));
+  });
+});
+
+if (process.env.JARVIS_REAL_RECOVERY === '1') await cp('recovers a failed Chrome selector with a fresh inspection', async () => {
+  await withRealBrowser('live', async (browser) => {
+    inspectBrowser = browser;
+    assert.ok((await call('browser_get', { what: 'text', selector: '#missing' }, 20_000)).error);
+    assert.equal((await call('browser_get', { what: 'text', selector: '#result' })).output, 'Verified in Chrome');
+  });
+});
+
+await cp('a resumed Live connection reuses the result for a completed call ID', async () => {
+  const previous = s();
+  const id = `replay${++n}`;
+  const message = { toolCall: { functionCalls: [{ name: 'show_list', id, args: {} }] } };
+  const sentResult = (session) => session.sent.flatMap((m) => m.tool?.functionResponses ?? []).find((r) => r.id === id);
+  const before = lists.length;
+  previous.server(message);
+  await until(() => sentResult(previous));
+  previous.server({ sessionResumptionUpdate: { newHandle: 'recovery-checkpoint', resumable: true } });
+  previous.params.callbacks.onclose({ code: 1011, reason: 'Temporary provider failure' });
+  await until(() => s() !== previous);
+  s().server(message);
+  await until(() => sentResult(s()));
+  assert.deepEqual(sentResult(s()), sentResult(previous));
+  assert.equal(lists.length, before + 1);
 });
 
 await cp('CP-6 open: other schemes are blocked before anything runs', async () => {
@@ -347,6 +385,9 @@ if (HANDS) {
     fs.writeFileSync(callLog, ''); allowAnswer = "Don't allow";
     assert.match((await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'draft' }] })).error ?? '', /Eric said no, so I didn't click "Delete draft"/);
     assert.equal(acts().length, 1, 'nothing clicked');
+    assert.match((await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'draft' }] })).error ?? '', /Check the previous outcome/);
+    assert.equal(acts().length, 1, 'the rejected action was not repeated');
+    request++;
     allowAnswer = 'Allow';
     assert.equal((await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'draft' }] })).error, undefined);
     assert.match(allowAsked.at(-1), /Click "Delete draft"/);

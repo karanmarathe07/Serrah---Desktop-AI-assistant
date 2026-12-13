@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withRealBrowser, withResetBrowser } from './reset-browser.mjs';
 
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-e2e-classic-')));
 process.env.HOME = process.env.USERPROFILE = tmp;
@@ -58,6 +59,7 @@ const opened = () => (fs.existsSync(openLog) ? fs.readFileSync(openLog, 'utf8').
 
 const { createTools } = await import('../tools.mjs');
 const { guardTools, LOOP_MESSAGE, STUCK_MESSAGE } = await import('../loopguard.mjs');
+const { createBrowserTools } = await import('../agent-browser.mjs');
 
 // The second brain: a folder with notes and a read-only _raw/ evidence folder.
 const brain = path.join(tmp, 'Brain');
@@ -412,6 +414,27 @@ await cp('CP-4 web: web_fetch blocks local addresses and reads a public page; we
     assert.match(text(r[4].result), /Jarvis desktop assistant release notes/, `search results: ${text(r[4].result).slice(0, 300)}`);
     assert.match(text(r[4].result), /https:\/\/example\.com\/jarvis-assistant/);
   } finally { globalThis.fetch = realFetch; }
+});
+
+await cp('browser inspection recovers after a real connection reset', async () => {
+  await withResetBrowser(async (browser) => {
+    tools.push(...guardTools(createBrowserTools({ browser }).filter((tool) => tool.name === 'browser_snapshot'), { log: (...args) => logged.push(args) }));
+    const [result] = await play([['browser_snapshot', {}]]);
+    assert.equal(result.result, 'Inspection recovered');
+    assert.ok(logged.some(([kind, data]) => kind === 'recovery_attempt' && data.name === 'browser_snapshot'));
+  });
+});
+
+if (process.env.JARVIS_REAL_RECOVERY === '1') await cp('recovers a failed Chrome selector with a fresh inspection', async () => {
+  await withRealBrowser('classic', async (browser) => {
+    tools.push(...guardTools(createBrowserTools({ browser }).filter((tool) => tool.name === 'browser_get')));
+    const [failed, recovered] = await play([
+      ['browser_get', { what: 'text', selector: '#missing' }],
+      ['browser_get', { what: 'text', selector: '#result' }],
+    ]);
+    assert.equal(failed.ok, false);
+    assert.equal(recovered.result, 'Verified in Chrome');
+  });
 });
 
 // 6. Subagents: send_agent starts a researcher in the real worker and its report becomes news for the chat; an

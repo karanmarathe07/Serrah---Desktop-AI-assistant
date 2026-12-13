@@ -41,8 +41,9 @@ export const val = (x) => (typeof x === 'function' ? x() : x);
  * key, systemInstruction and tools may be values or functions (read again on every connect, so a reconnect gets
  * fresh context). connect defaults to the real Gemini socket for the key.
  */
-export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, systemInstruction = '', tools, connect }) {
+export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, systemInstruction = '', tools, connect, onTurnComplete = () => {} }) {
   let session = null, gen = 0, handle = null, stopped = true, tries = 0;
+  const pendingResponses = [];
   let turn = 0, audioOut = false, heard = '', said = '';
   let userTurn = true; // the next words heard start a new turn of theirs
   const live = { state: 'closed' };
@@ -52,6 +53,7 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
     stopped = true; gen++;
     try { session?.close(); } catch {}
     session = null;
+    pendingResponses.length = 0;
   };
   const fail = (reason, message) => {
     hangUp();
@@ -111,7 +113,7 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
       said += c.outputTranscription.text;
       emit({ type: 'caption', who: 'jarvis', text: said, done: false });
     }
-    if (c.turnComplete) { endTurn(); setState('listening'); }
+    if (c.turnComplete) { onTurnComplete(); endTurn(); setState('listening'); }
   }
 
   function onClose(e) {
@@ -143,10 +145,17 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
       });
       if (g !== gen || stopped) { try { s.close(); } catch {} return; }
       session = s; ready = true;
+      for (const response of pendingResponses.splice(0)) s.sendToolResponse(response);
       setState('listening');
     } catch (err) {
       if (g !== gen || stopped) return;
-      fail(reasonFor(err?.message) ?? 'network', err?.message);
+      const reason = reasonFor(err?.message);
+      if (resuming && !reason && /socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|response: 50[234]\b/i.test(String(err?.message))) {
+        await new Promise((resolve) => setTimeout(resolve, 200 * 2 ** (tries - 1)));
+        if (g === gen && !stopped) await open(true);
+        return;
+      }
+      fail(reason ?? 'network', err?.message);
     }
   }
 
@@ -169,6 +178,12 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
     /** A line of text for her to take in and answer (e.g. a background agent's news). */
     pushNote(text) { send('sendRealtimeInput', { text: String(text) }); },
     /** Tool results: [{id, name, response}] with the ids from toolCall. */
-    respond(functionResponses) { send('sendToolResponse', { functionResponses }); },
+    respond(functionResponses) {
+      const response = { functionResponses };
+      if (!session && !stopped && handle) {
+        if (pendingResponses.length >= 60) return fail('dropped', 'The Live connection could not receive tool results. Check completed actions before retrying.');
+        pendingResponses.push(response);
+      } else send('sendToolResponse', response);
+    },
   });
 }

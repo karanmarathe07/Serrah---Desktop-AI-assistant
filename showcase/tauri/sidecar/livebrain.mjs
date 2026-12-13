@@ -49,18 +49,22 @@ export const langLine = (code) => {
  * is named in the prompt. Native-audio Live models take their language from the conversation and the system
  * instruction (the Live API guide), so it isn't sent as speechConfig.languageCode.
  */
-export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speechLang = 'auto', ...liveOpts }) {
+export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speechLang = 'auto', onTurnComplete = () => {}, ...liveOpts }) {
   const running = new Map(); // call id → AbortController
+  const completed = new Map(); // results retained during a resumed Live connection
+  const seen = new Set(); // IDs outlive cached results so an old action stays protected
   const held = []; // agent news waiting for a quiet moment
   const quiet = () => live.state === 'listening' && !running.size;
   const flush = () => { while (held.length && quiet()) live.pushNote(held.shift()); };
   const live = createLive({
     ...liveOpts,
+    onTurnComplete,
     systemInstruction: () => `${val(system) ?? ''}\n\n${LIVE_GUIDANCE}${langLine(val(speechLang))}`,
     tools: () => liveDeclarations(val(tools), slow),
     emit: (e) => {
       if (e.type === 'toolCall') return batch(e.calls);
       if (e.type === 'toolCancel') return e.ids.forEach((id) => running.get(id)?.abort());
+      if (e.type === 'error') for (const ac of running.values()) ac.abort();
       emit(e);
       if (e.type === 'state') flush();
     },
@@ -75,12 +79,22 @@ export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speech
   }
   async function answer(group) {
     const done = (await Promise.all(group.map(run))).filter(Boolean);
-    for (const { id, name, ok, response } of done) emit({ type: 'toolEnd', id, name, ok, output: response.output ?? response.error });
+    for (const { id, name, ok, response, replay } of done) if (!replay) emit({ type: 'toolEnd', id, name, ok, output: response.output ?? response.error });
     if (done.length) live.respond(done.map(({ id, name, response }) => ({ id, name, response })));
     flush();
   }
 
   async function run({ id, name, args }) {
+    if (running.has(id)) return null;
+    if (completed.has(id)) {
+      const previous = completed.get(id);
+      if (previous?.name === name) return { ...previous, replay: true };
+      return null;
+    }
+    if (seen.has(id) || seen.size >= 2048) {
+      return { id, name, ok: false, replay: true, response: { error: 'Check the previous outcome and ask the user before continuing.' } };
+    }
+    seen.add(id);
     const ac = new AbortController();
     running.set(id, ac);
     emit({ type: 'tool', id, name, args });
@@ -95,16 +109,18 @@ export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speech
         const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
         for (const b of parts) if (b.type === 'image' && !ac.signal.aborted) live.pushImage(b.data, b.mediaType);
         const text = parts.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-        response = { output: text };
-        ok = true;
+        ok = raw?.isError !== true;
+        response = ok ? { output: text } : { error: text || 'The tool reported a failure.' };
       } catch (err) {
         response = { error: err?.message || String(err) };
       }
-      running.delete(id);
-      if (ac.signal.aborted) flush();
       return ac.signal.aborted ? null : { id, name, ok, response };
     })();
     const r = await Promise.race([work, cancelled]);
+    if (running.get(id) !== ac) return null;
+    running.delete(id);
+    completed.set(id, r);
+    if (completed.size > 128) completed.delete(completed.keys().next().value);
     if (!r) emit({ type: 'toolEnd', id, name, ok: false });
     return r;
   }
@@ -116,6 +132,9 @@ export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speech
       live.stop();
       held.length = 0;
       for (const ac of running.values()) ac.abort();
+      running.clear();
+      completed.clear();
+      seen.clear();
     },
     /** True when nothing is going on in the call: she isn't talking or thinking and no tool is running. */
     quiet,

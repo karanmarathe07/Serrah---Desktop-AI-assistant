@@ -375,6 +375,7 @@
           state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
           mac ? null : btn(`Show ${state.name}`, () => act('show', true), { k: 'show' }))),
       recentList(),
+      safeActivity(),
     ].flat();
   }
   function recentList() {
@@ -386,6 +387,46 @@
       el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('h2', { textContent: 'Recent' })), box),
       foot(state.usage ? el('p', { className: 'usage', textContent: `Today: ${state.usage.requests} request${state.usage.requests === 1 ? '' : 's'} · ${tokens(state.usage.tokens)} tokens` }) : null, nav),
     ];
+  }
+
+  // Activity is a nice-to-have on Home: a datum shaped unexpectedly must never blank the whole page.
+  const safeActivity = () => { try { return executionActivity(); } catch { return null; } };
+  function executionActivity() {
+    const events = Array.isArray(state.executionActivity) ? state.executionActivity : [];
+    if (!events.length) return null;
+    const executions = new Map();
+    for (const e of events) {
+      if (!e || typeof e !== 'object' || !e.executionId) continue;
+      const ex = executions.get(e.executionId) ?? { id: e.executionId, mode: e.mode, startedAt: e.startedAt ?? e.timestamp ?? 0, ops: [] };
+      ex.ops.push(e);
+      ex.startedAt = Math.min(ex.startedAt, e.startedAt ?? e.timestamp ?? ex.startedAt);
+      executions.set(e.executionId, ex);
+    }
+    if (!executions.size) return null;
+    const labels = { completed: 'Completed', recovered: 'Recovered', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted', uncertain: 'Outcome uncertain', partial: 'Partly completed', skipped: 'Skipped', running: 'Running', waiting: 'Waiting', streaming: 'Streaming', recovering: 'Recovering', cancelling: 'Cancelling', queued: 'Queued' };
+    const icons = { completed: '✓', recovered: '✓', failed: '✕', cancelled: '■', interrupted: '⚠', uncertain: '⚠', partial: '⚠', skipped: '–' };
+    const ms = (v) => (!Number.isFinite(v) ? '' : v < 1000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(v < 10000 ? 1 : 0)} s`);
+    const fields = [['command', 'Command'], ['workingDirectory', 'Directory'], ['exitCode', 'Exit code'], ['durationMs', 'Duration'], ['provider', 'Provider'], ['model', 'Model'], ['attempt', 'Attempt'], ['strategy', 'Strategy'], ['errorCategory', 'Error'], ['url', 'URL'], ['server', 'Server'], ['skill', 'Skill'], ['dependency', 'Dependency'], ['executable', 'Executable'], ['version', 'Version'], ['count', 'Count'], ['summary', 'Detail']];
+    const opRow = (op) => {
+      const md = op.metadata ?? {};
+      const meta = fields.map(([k, label]) => [label, k === 'durationMs' ? ms(md[k]) : md[k]]).filter(([, v]) => v != null && v !== '').map(([label, v]) => `${label}: ${v}`);
+      return el('details', {},
+        el('summary', { textContent: `${icons[op.status] ?? '·'} ${op.category ?? 'Operation'} · ${op.title ?? op.tool ?? ''} · ${labels[op.status] ?? op.status}` }),
+        meta.length ? el('div', { className: 'meta', textContent: meta.join(' · ') }) : null,
+        md.output ? el('pre', { className: 'meta', textContent: md.output }) : null);
+    };
+    const rows = [...executions.values()].sort((a, b) => b.startedAt - a.startedAt).slice(0, 3).map((ex) => {
+      const final = ex.ops.filter((e) => e.category === 'Execution').sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))[0];
+      const ops = ex.ops.filter((e) => e.category !== 'Execution').sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0) || (a.sequence ?? 0) - (b.sequence ?? 0));
+      const md = final?.metadata ?? {};
+      const actions = Number.isFinite(md.actionCount) ? md.actionCount : ops.length;
+      const duration = ms(md.durationMs);
+      const head = final
+        ? `${icons[final.status] ?? '·'} ${labels[final.status] ?? final.status}${duration ? ` · ${duration}` : ''}${actions ? ` · ${actions} action${actions === 1 ? '' : 's'}` : ''}${Number.isFinite(md.failedCount) && md.failedCount ? ` · ${md.failedCount} failed` : ''}${Number.isFinite(md.uncertainCount) && md.uncertainCount ? ` · ${md.uncertainCount} uncertain` : ''}`
+        : `◌ ${ex.mode === 'live' ? 'Live' : ex.mode === 'background' ? 'Background' : 'Classic'} · working · ${ops.length} step${ops.length === 1 ? '' : 's'}`;
+      return el('details', {}, el('summary', { textContent: head }), ...ops.slice(-12).map(opRow));
+    });
+    return el('div', { className: 'group' }, el('h2', { textContent: 'Execution activity' }), ...rows);
   }
 
   // ---------------------------------------------------------------- pages of a long list
@@ -1057,6 +1098,8 @@
     return [
       group('General', 'What I may do, and when I start.', null,
         toggle('Sound effects', null, state.sound, () => act('sound'), 'sound'),
+        state.executionActivitySettings ? toggle('Show execution activity', 'What I’m really doing, while it happens, in Classic and Live.', state.executionActivitySettings.show !== false, () => act('activity'), 'activity') : null,
+        state.executionActivitySettings?.show !== false ? toggle('Open technical details', 'Commands, exit codes and output previews, each expandable.', state.executionActivitySettings.details === true, () => act('activitydetails'), 'activitydetails') : null,
         state.notch != null ? group('Where I appear', 'Beside your cursor, or from the top of the screen.', null,
           picks('Where I appear', [['off', 'Beside the cursor'], ['drop', 'Capsule'], ...(state.notchReal ? [['spread', 'Notch']] : [])], state.notch, (x) => act(`notch_${x}`), 'notch',
             { off: 'Everything beside your cursor, as usual.', spread: 'Everything in the notch, widening sideways.', drop: state.notchReal ? 'Everything in a capsule that drops from the notch.' : 'Everything in a capsule at the top of the screen.' })) : null,

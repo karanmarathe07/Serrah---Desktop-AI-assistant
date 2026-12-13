@@ -250,7 +250,7 @@ const audio = (data) => ({ serverContent: { modelTurn: { parts: [{ inlineData: {
   const t = fakeTransport();
   let n = 0;
   const out = [];
-  const connect = async (p) => { if (n++ > 0) throw new Error('socket hang up'); return t.connect(p); };
+  const connect = async (p) => { if (n++ > 0) throw new Error('Invalid resumption handle'); return t.connect(p); };
   const live = createLive({ connect, emit: (e) => out.push(e), key: 'k', model: 'm', voice: 'v', systemInstruction: '' });
   await live.start();
   t.calls[0].server({ sessionResumptionUpdate: { newHandle: 'h', resumable: true } });
