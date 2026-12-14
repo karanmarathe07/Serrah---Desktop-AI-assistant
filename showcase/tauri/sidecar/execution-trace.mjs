@@ -19,7 +19,7 @@ const MAX_OUTPUT = 320;
 const ACTIVE = new Set(['queued', 'running', 'waiting', 'streaming', 'recovering', 'cancelling']);
 const TERMINAL = new Set(['completed', 'recovered', 'failed', 'cancelled', 'interrupted', 'uncertain', 'partial', 'skipped']);
 const STATUSES = new Set([...ACTIVE, ...TERMINAL]);
-const CATEGORIES = new Set(['Execution', 'Agent', 'Model', 'Router', 'Browser', 'Dependency', 'Skill', 'Terminal', 'Desktop', 'MCP', 'Memory', 'Checkpoint', 'Permission', 'Recovery', 'Tool']);
+const CATEGORIES = new Set(['Execution', 'Agent', 'Swarm', 'Model', 'Router', 'Browser', 'Dependency', 'Skill', 'Terminal', 'Desktop', 'MCP', 'Memory', 'Checkpoint', 'Permission', 'Recovery', 'Tool']);
 const MODES = new Set(['classic', 'live', 'background']);
 const TOOL_NAMES = /^[\w.:-]{1,120}$/;
 const ID = /^[\w./:-]{1,160}$/;
@@ -98,8 +98,8 @@ export function safeMetadata(category, input) {
   const ident = (key) => { const v = identifier(data[key]); if (v) out[key] = v; };
   const int = (key) => { if (number(data[key])) out[key] = data[key]; };
   const flag = (key) => { if (bool(data[key])) out[key] = data[key]; };
-  for (const key of ['provider', 'model', 'version', 'errorCategory', 'strategy', 'decision', 'server', 'mcpTool', 'action', 'skill', 'dependency', 'executable', 'manager', 'package', 'reason']) ident(key);
-  for (const key of ['durationMs', 'attempt', 'exitCode', 'pid', 'inputTokens', 'outputTokens', 'cachedTokens', 'totalTokens', 'count', 'actionCount', 'completedCount', 'failedCount', 'uncertainCount']) int(key);
+  for (const key of ['provider', 'model', 'version', 'errorCategory', 'strategy', 'decision', 'server', 'mcpTool', 'action', 'skill', 'dependency', 'executable', 'manager', 'package', 'reason', 'swarmId', 'workerId', 'taskId', 'parentExecutionId', 'messageId', 'artifactId', 'resourceId']) ident(key);
+  for (const key of ['durationMs', 'attempt', 'retryAttempt', 'exitCode', 'pid', 'inputTokens', 'outputTokens', 'cachedTokens', 'totalTokens', 'count', 'actionCount', 'completedCount', 'failedCount', 'uncertainCount']) int(key);
   for (const key of ['changed', 'verified', 'killed', 'abortedBefore']) flag(key);
   if (['Terminal', 'Dependency'].includes(category)) {
     const command = safeCommand(data.command ?? '');

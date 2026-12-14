@@ -121,6 +121,18 @@
 .ah-fly { position: fixed; left: 0; top: 0; z-index: 6; transform-origin: 50% 50%; width: 40px; height: 40px; pointer-events: none; will-change: transform, opacity; transition: opacity .2s var(--ease); }
 .ah-fly.out { opacity: 0; }
 .ah-live { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.swarm-card { width: 300px; box-sizing: border-box; pointer-events: auto; padding: 11px 13px; color: #e8fffa; background: rgba(5, 18, 20, .97); border: 1px solid #2f7c74; font: 400 11px/1.45 "Martian Mono", ui-monospace, monospace; }
+.swarm-card[hidden] { display: none; }
+.swarm-head { display: flex; align-items: center; gap: 8px; }
+.swarm-head strong { flex: 1; font-weight: 600; }
+.swarm-head button { border: 1px solid #2f7c74; background: transparent; color: #e8fffa; cursor: pointer; padding: 2px 7px; font: inherit; }
+.swarm-head button:focus-visible, .swarm-card summary:focus-visible { outline: 2px solid #78ffe2; }
+.swarm-tasks { list-style: none; padding: 5px 0 0; margin: 0; }
+.swarm-tasks li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 0; }
+.swarm-card details { margin-top: 5px; color: #8ab8b0; }
+.swarm-card { max-height: 65vh; overflow: auto; border-radius: 12px; }
+.swarm-card details div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.swarm-card summary { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .ah, .ah.on, .ahs, .ahs.on { animation: none; transition: opacity .12s linear; }
   .ah-row, .ah-row.fade, .ah-row.fade.shut, .ah-ask, .ah-ask.open { transition: opacity .12s linear, visibility 0s; }
@@ -157,7 +169,12 @@
   const shelvesEl = mk('div', 'ah-shelves');
   Object.assign(shelvesEl.style, { display: 'flex', flexDirection: 'column', gap: '8px' });
   const live = mk('div', 'ah-live'); live.setAttribute('aria-live', 'polite');
-  col.append(home, shelvesEl);
+  const swarmCard = mk('section', 'swarm-card'); swarmCard.hidden = true; swarmCard.setAttribute('role', 'region'); swarmCard.setAttribute('aria-label', 'Swarm progress');
+  const swarmHead = mk('div', 'swarm-head'), swarmTitle = mk('strong'), swarmStop = mk('button', '', 'Stop');
+  swarmStop.type = 'button'; swarmHead.append(swarmTitle, swarmStop);
+  const swarmTasks = mk('ol', 'swarm-tasks'), swarmDetails = mk('details'), swarmSummary = mk('summary', '', 'Technical details'), swarmTechnical = mk('div');
+  swarmDetails.append(swarmSummary, swarmTechnical); swarmCard.append(swarmHead, swarmTasks, swarmDetails);
+  col.append(swarmCard, home, shelvesEl);
   const mount = () => { if (!col.isConnected) document.body.append(col, live); };
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
   const say = (text) => { live.textContent = ''; setTimeout(() => { live.textContent = text; }, 30); };
@@ -507,6 +524,28 @@
     },
   };
   R.agentHome = api;
+  let shownSwarm = null;
+  swarmStop.addEventListener('click', () => { if (swarmStop.textContent === 'Dismiss') { swarmCard.hidden = true; place(); return; } if (shownSwarm) api.send?.({ type: 'swarm_stop', id: shownSwarm }); });
+  R.swarmHome = { event(e) {
+    if (!e?.swarmId || !Array.isArray(e.tasks)) return;
+    shownSwarm = e.swarmId;
+    const done = e.tasks.filter((t) => t.status === 'completed').length;
+    const label = { completed:'Completed', cancelled:'Stopped', failed:'Failed', partially_completed:'Partially completed', paused:'Paused', interrupted:'Interrupted', verifying:'Verifying', needs_approval:'Waiting for approval', recovering:'Recovering' };
+    swarmTitle.textContent = (label[e.state] || 'Working') + ' · ' + done + ' of ' + e.tasks.length + ' tasks';
+    swarmStop.textContent = ['completed', 'partially_completed', 'failed', 'cancelled'].includes(e.state) ? 'Dismiss' : 'Stop';
+    swarmTasks.replaceChildren(...e.tasks.map((t) => mk('li', '', `${t.status === 'completed' ? '✓' : t.status === 'running' ? '●' : '○'} ${t.role || 'Worker'} — ${t.title} (${t.waitingFor ? 'waiting for ' + t.waitingFor : t.tool && t.status === 'running' ? t.tool : t.status})`)));
+    swarmTechnical.textContent = [
+      'Swarm ' + e.swarmId + ' · ' + e.event,
+      ...e.tasks.map(t => [t.id, t.workerId, t.model, t.elapsed + 's', t.attempt > 1 && 'attempt ' + t.attempt,
+        t.dependencies?.length && 'after ' + t.dependencies.join(', '), t.verification, t.reason].filter(Boolean).join(' · ')),
+      ...(e.messages || []), ...(e.artifacts || []),
+      e.budget && e.budget.modelRequests + ' model calls · ' + e.budget.toolCalls + ' tools · ' + e.budget.tokens + ' tokens',
+      e.delivery && 'Delivery ' + e.delivery,
+    ].filter(Boolean).join('\n');
+    swarmDetails.hidden = !e.technical;
+    swarmCard.hidden = false;
+    place();
+  } };
 
   // ---------- clicks on a click-through overlay ----------
   let rects = null, rectsAt = 0;
@@ -514,6 +553,7 @@
     if (rects && performance.now() - rectsAt < 100) return rects;
     rects = []; rectsAt = performance.now();
     if (!home.classList.contains('gone')) { const r = home.getBoundingClientRect(); if (r.width) rects.push([r.left, r.top, r.width, r.height]); }
+    if (!swarmCard.hidden) { const r = swarmCard.getBoundingClientRect(); if (r.width) rects.push([r.left, r.top, r.width, r.height]); }
     for (const s of shelves) { const r = s.el.getBoundingClientRect(); if (r.width) rects.push([r.left, r.top, r.width, r.height]); }
     return rects;
   };

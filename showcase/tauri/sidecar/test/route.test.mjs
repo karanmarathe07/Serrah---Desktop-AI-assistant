@@ -82,6 +82,7 @@ assert.equal(hybridOn(undefined), false);
     { provider: 'openai', id: 'gpt-6.1-sol-fast', name: 'GPT-6.1 Sol Fast' },
     { provider: 'gemini', id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
     { provider: 'gemini', id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro Preview' },
+    { provider: 'local', id: 'custom-glm-5-3-flash/z-ai/glm-5.3-flash', name: 'GLM 5.3 Flash' },
   ];
   const defaults = { anthropic: 'claude-sonnet-5-5', openai: 'gpt-6.1-sol', gemini: 'gemini-3.8-flash' };
   const pick = (t) => findModelMention(t, cands, defaults)?.spec ?? null;
@@ -108,6 +109,9 @@ assert.equal(hybridOn(undefined), false);
   assert.equal(by('Claude Haiku 5.5'), 'anthropic:claude-haiku-5-5');
   assert.equal(by('grok'), null);
   assert.equal(by(''), null);
+  // Exact labels resolve even under the local provider, where word matching has no provider keyword to find
+  assert.equal(by('GLM 5.3 Flash'), 'local:custom-glm-5-3-flash/z-ai/glm-5.3-flash');
+  assert.equal(by('glm5.3flash'), 'local:custom-glm-5-3-flash/z-ai/glm-5.3-flash');
 }
 
 console.log('route tests: passed');

@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { askedLine, exactWords, userWordsBlock, withWords } from './quote.mjs';
 import { jarvisRoot } from './store.mjs';
 import { withRole } from './subagents.mjs';
+import { resourcesForTool } from './swarm.mjs';
 
 // ~/Jarvis (datadir.mjs): one visible folder, so no macOS privacy prompt; JARVIS_DATA_DIR moves it for tests.
 export const agentsRoot = jarvisRoot;
@@ -194,19 +195,21 @@ export function holdAfterLaunch(tools, requestOf) {
   return tools;
 }
 
+// A word or two over the limit is trimmed, never rejected: a real result (and, for a reviewer, a
+// whole verdict) must not be lost because the model wrote a longer sentence than asked for.
+const clip = (text, max) => (text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text);
+
 export function checkFinish(args, { dir, deliverTo = null, returns = 'files' } = {}) {
-  const outcome = String(args?.outcome ?? '').replace(/\s+/g, ' ').trim();
+  const outcome = clip(String(args?.outcome ?? '').replace(/\s+/g, ' ').trim(), 90);
   if (!outcome) return { error: 'outcome is missing: one plain sentence saying what you made or found.' };
-  if (outcome.length > 90) return { error: `outcome is ${outcome.length} characters; keep it under 90 (one short sentence).` };
-  const needs = args?.needs_you == null ? '' : String(args.needs_you).replace(/\s+/g, ' ').trim();
-  if (needs.length > 70) return { error: `needs_you is ${needs.length} characters; keep it under 70.` };
-  const report = String(args?.report ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  // Models often write "None"/"N/A" for needs_you to mean nothing is needed; that must not read as a blocker.
+  const needsRaw = args?.needs_you == null ? '' : String(args.needs_you).replace(/\s+/g, ' ').trim();
+  const needs = /^(none|n\/?a|null|nothing|nope|no|not needed|—|--|-)$/i.test(needsRaw) ? '' : clip(needsRaw, 70);
+  const report = clip(String(args?.report ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim(), REPORT_MAX);
   if (!report && returns === 'answer') return { error: 'report is missing: they asked for an answer, so write what you found or did (answer first, plain text, under 1,200 characters).' };
-  if (report.length > REPORT_MAX) return { error: `report is ${report.length} characters; keep it under ${REPORT_MAX}, answer first.` };
   const pl = checkPlace(args?.place, dir);
   if (pl.error) return { error: pl.error };
-  const given = Array.isArray(args?.files) ? args.files : [];
-  if (given.length > 20) return { error: 'List at most 20 files: the ones they should open.' };
+  const given = (Array.isArray(args?.files) ? args.files : []).slice(0, 20);
   const home = realOr(dir), away = deliverTo ? realOr(expandHome(deliverTo)) : null, files = [], seen = new Set();
   for (const f of given) {
     const p = String(f?.path ?? '').trim();
@@ -270,6 +273,7 @@ const exists = (p) => fs.promises.stat(p).then(() => true, () => false);
 export function createAgents({ fork, ui, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now() }) {
   const dirOf = path.join(root, 'Agents'), launchAt = now();
   const agents = new Map(), procs = new Map();
+  const settledListeners = new Set();
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
   const pub = (a) => ({
     id: a.id, title: a.title, type: a.type, sub: a.subLabel ?? null, state: a.state, step: a.step ?? '', tool: a.tool ?? null, started: a.started, ended: a.ended ?? null,
@@ -278,7 +282,10 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     result: a.result ? { outcome: a.result.outcome, needs_you: a.result.needs_you, files: a.result.files.map((f) => ({ name: f.name, rel: f.rel, what: f.what, dir: !!f.dir })),
       place: a.result.place ? { kind: a.result.place.kind, name: a.result.place.name } : null } : null,
   });
-  const tell = (type, a) => ui({ kind: 'agents', e: { type, agent: pub(a) } });
+  const tell = (type, a) => {
+    if (a.swarmId) Promise.resolve(config.swarmProgress?.(a, a.currentTool)).catch(() => log('swarm_progress_error', {id:a.id}));
+    return ui({ kind: 'agents', e: { type, agent: pub(a) } });
+  };
   const pending = new Map(); // id → timer: progress updates go out at most every 300 ms
   const update = (a) => { if (pending.has(a.id)) return; pending.set(a.id, setTimeout(() => { pending.delete(a.id); if (agents.get(a.id) === a) tell('update', a); }, 300)); };
   const saveState = (a) => {
@@ -312,7 +319,14 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const newId = () => { for (;;) { const id = `a${Math.random().toString(36).slice(2, 5)}`; if (!agents.has(id)) return id; } };
   const actionsOff = 'File edits and commands are switched off, and agents need them. Tell the user to turn on "Allow File Edits & Commands" if they want one.';
 
-  async function start({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, character, scheduled = false } = {}) {
+  // Reserve capacity through the entire async preparation, including folder allocation.
+  let preparing = Promise.resolve();
+  function start(options) {
+    const next = preparing.then(() => prepare(options));
+    preparing = next.catch(() => {});
+    return next;
+  }
+  async function prepare({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, character, scheduled = false, swarmId = null, taskId = null, swarmReadOnly = false, officeOnly = false, swarmCorrection = false, reviewArtifacts = null } = {}) {
     await loaded;
     // A specialist from the crew: its type, its role in front of the brief, and the model picked for it.
     const inherited = !subagent && cont ? agents.get(String(cont))?.sub : null; // a continued run stays with its specialist (if still on the crew)
@@ -326,11 +340,11 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (!AGENT_TYPES.includes(type)) throw new Error(`type must be one of ${AGENT_TYPES.join(', ')}.`);
     if (returns != null && !RETURNS.includes(returns)) throw new Error(`returns must be one of ${RETURNS.join(', ')}.`);
     if (!String(brief ?? '').trim()) throw new Error('The brief is empty: say everything the agent needs, it sees none of this conversation.');
-    const md = await config.model(sub ? { spec: sub.spec, slot: sub.slot } : modelName ? String(modelName) : undefined); // a model they named for it, else the usual
+    const md = await config.model(sub ? { spec: sub.spec, slot: sub.slot } : swarmId && typeof modelName === 'object' && modelName ? {...modelName, swarm:true} : modelName ? String(modelName) : undefined); // a model they named for it, else the usual
     // What they said this turn, verbatim (sidekick.mjs); a scheduled run belongs to no turn.
     const words = scheduled ? '' : String(config.userWords?.() ?? '').trim();
     if (type === 'operator' && running().some((x) => x.type === 'operator')) throw new Error(`An operator is already working on the screen, and two would fight over the mouse and keys. Tell ${userName}: wait for it, or stop it and ask again.`);
-    const cap = md.provider === 'local' ? LIMITS.local : LIMITS.running, busy = running().length;
+    const cap = md.provider === 'local' && !(swarmId && md.modelInfo?.authStorageKeys?.length) ? LIMITS.local : LIMITS.running, busy = running().length;
     if (busy >= cap) throw new Error(`${busy} agent${busy === 1 ? ' is' : 's are'} already working, and ${cap} at once is the most${md.provider === 'local' ? ' on a local model' : ''}. Tell ${userName}: they can stop one (or wait for one to finish) and ask again.`);
     let to = null;
     if (deliverTo) {
@@ -342,22 +356,25 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (cont) {
       a = agents.get(String(cont));
       if (!a) throw new Error(`No agent ${cont}. The ids are in the Agents part of the live state.`);
+      if (a.swarmId && (a.swarmId !== swarmId || a.taskId !== taskId)) throw Error('Only the owning Swarm may continue this worker.');
       if (a.state === 'working' || a.state === 'waiting') throw new Error(`${a.id} is still working: use tell_agent to steer it.`);
       Object.assign(a, { brief: String(brief), runs: (a.runs ?? 1) + 1, result: null, reason: null, step: '', tool: null, ended: null, seen: false, delivered: [] });
       if (to) a.deliverTo = to;
       if (returns) a.returns = returns;
       if (character) a.character = String(character);
+      if (Array.isArray(reviewArtifacts)) a.reviewArtifacts = reviewArtifacts.slice(0, 20);
+      if (swarmCorrection) a.swarmCorrection = true;
       if (words) a.request = words;
     } else {
       await fs.promises.mkdir(dirOf, { recursive: true });
       const folder = folderName(title, new Date(now()), await fs.promises.readdir(dirOf).catch(() => []));
-      a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], character: String(character || 'jarvis'), ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}) };
+      a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], character: String(character || 'jarvis'), ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}), ...(swarmId && taskId ? { swarmId, taskId, officeOnly, swarmReadOnly: !!swarmReadOnly } : {}), ...(swarmCorrection ? { swarmCorrection: true } : {}), ...(Array.isArray(reviewArtifacts) ? { reviewArtifacts: reviewArtifacts.slice(0, 20) } : {}) };
       for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
     }
     // Older saved agents predate personas; continued and new work always has one.
     a.character ??= String(character || 'jarvis');
     a.returns = returnsOf(a);
-    Object.assign(a, { state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route } });
+    Object.assign(a, { state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route }, usedTools: [], checkedArtifacts: [] });
     const images = [], given = [];
     for (const item of (Array.isArray(inputs) ? inputs : []).slice(0, 10)) {
       if (item === 'snap') {
@@ -390,7 +407,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const content = images.length ? [{ type: 'text', text }, ...images] : text;
     await saveState(a);
     agents.set(a.id, a);
-    spawn(a, { t: 'start', agent: { id: a.id, type: a.type, character: a.character ?? 'jarvis', dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), readOnly: config.readOnly?.() ?? [], maxTurns: LIMITS.turns }, model: md, content });
+    spawn(a, { t: 'start', agent: { lockTools: !!config.resourceLocks, id: a.id, type: a.type, character: a.character ?? 'jarvis', dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), readOnly: config.readOnly?.() ?? [], maxTurns: LIMITS.turns, ...(a.swarmId ? { swarmId: a.swarmId, taskId: a.taskId, officeOnly: a.officeOnly, swarmReadOnly: a.swarmReadOnly, swarmCorrection: a.swarmCorrection } : {}), ...(a.reviewArtifacts ? { reviewArtifacts: a.reviewArtifacts } : {}) }, model: md, content });
     tell('launch', a);
     log('agent_start', { id: a.id, type: a.type, provider: md.provider, model: md.model, route: md.route, run: a.runs });
     return a;
@@ -398,7 +415,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
 
   function spawn(a, startMsg) {
     const child = fork(runner, [], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced', env: { ...process.env, JARVIS_AGENT: a.id } });
-    const p = { child, beat: now(), event: now(), end: null, stopping: null, kill: null };
+    const p = { child, beat: now(), event: now(), end: null, stopping: null, kill: null, leases: new Map() };
     procs.set(a.id, p);
     for (const s of [child.stdout, child.stderr]) s?.on('data', (d) => process.stderr.write(`[agent ${a.id}] ${d}`));
     child.on('message', (m) => onMessage(a, p, m));
@@ -412,23 +429,40 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (!m || typeof m !== 'object') return;
     p.beat = now();
     if (m.t === 'tick') p.event = now();
-    else if (m.t === 'tool') { p.event = now(); a.tool = GLYPH[m.name] ?? null; update(a); }
+    else if (m.t === 'tool') { p.event = now(); a.tool = GLYPH[m.name] ?? null; if (a.swarmId && typeof m.name === 'string') { a.currentTool = m.name; if (!a.usedTools.includes(m.name)) a.usedTools.push(m.name); Promise.resolve(config.swarmUsage?.(a.swarmId, { kind: 'tool' })).catch((e) => log('swarm_usage', { error: String(e.message) })); } update(a); }
+    else if (m.t === 'verification_checked' && a.reviewArtifacts && a.reviewArtifacts.includes(m.path) && !a.checkedArtifacts.includes(m.path)) a.checkedArtifacts.push(m.path);
     else if (m.t === 'ui' && m.m?.kind === 'hands') ui(m.m); // an operator acting: clicks go through the overlay
     else if (m.t === 'turn') {
-      p.event = now(); a.turns++; a.tokens.in += m.usage?.in ?? 0; a.tokens.out += m.usage?.out ?? 0;
+      p.event = now(); a.turns++; a.tokens.in += (m.usage?.in ?? 0) + (m.usage?.cacheRead ?? 0) + (m.usage?.cacheWrite ?? 0); a.tokens.out += m.usage?.out ?? 0;
+      // Budget counts fresh input + cache writes + output, not cache re-reads: the same context is re-read
+      // every turn, so counting it at full price burns the token cap several times over for one conversation.
+      if (a.swarmId) Promise.resolve(config.swarmUsage?.(a.swarmId, { kind: 'model', tokens: (m.usage?.in ?? 0) + (m.usage?.cacheWrite ?? 0) + (m.usage?.out ?? 0) })).catch((e) => log('swarm_usage', { error: String(e.message) }));
       if (a.turns > LIMITS.turns) stop(a.id, { state: 'failed', reason: `Used all its ${LIMITS.turns} turns` });
     } else if (m.t === 'plan') { p.event = now(); a.step = one(m.text, 60); update(a); }
-    else if (m.t === 'ask' && config.skipAllow?.()) {
+    else if (m.t === 'ask' && !a.swarmId && config.skipAllow?.()) {
       // "Skip Allow prompts": the agent's yes/no is answered yes here, and nothing else changes (BLOCK verdicts never ask).
       if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: true });
     } else if (m.t === 'ask') {
       if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
       a.state = 'waiting'; a.told = false; a.ask = { id: m.id, question: one(m.question, 300) };
       tell('ask', a); saveState(a);
-    } else if (m.t === 'ask_cancel') { if (a.ask?.id === m.id) resume(a); }
+    } else if (m.t === 'ask_cancel') { const lease = p.leases.get(m.id); if (lease) { lease.controller.abort(); lease.release?.(); p.leases.delete(m.id); } if (a.ask?.id === m.id) resume(a); }
     else if (m.t === 'creds') {
       Promise.resolve().then(() => config.creds(a.model)).then((c) => ({ apiKey: c?.accessToken ?? c?.apiKey, accountId: c?.accountId }), (e) => ({ error: String(e?.message ?? e) }))
         .then((value) => { if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value }); });
+    } else if (m.t === 'swarm_board' && a.swarmId && a.taskId) {
+      Promise.resolve().then(() => config.swarmBoard?.(a, m.action, m.payload)).then((value) => ({ value }), (e) => ({ error: String(e?.message ?? e) }))
+        .then((reply) => { if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: reply }); });
+    } else if (m.t === 'resource_acquire' && config.resourceLocks) {
+      const controller = new AbortController(), lease = { controller, release: null };
+      p.leases.set(m.id, lease);
+      const owner = a.swarmId ? `${a.swarmId}-${a.taskId}` : `agent-${a.id}-${m.id}`;
+      Promise.resolve().then(() => config.resourceLocks.acquire(resourcesForTool(m.name, m.args, { workdir: a.dir, browserSession: `agent-${a.id}` }), owner, { signal: controller.signal }))
+        .then((release) => { if (procs.get(a.id) !== p || controller.signal.aborted) { release(); return { error: 'Lock request cancelled.' }; } lease.release = release; return { value: true }; }, (e) => ({ error: String(e?.message ?? e) }))
+        .then((reply) => { if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: reply }); });
+    } else if (m.t === 'resource_release') {
+      const lease = p.leases.get(m.leaseId);
+      if (lease) { lease.controller.abort(); lease.release?.(); p.leases.delete(m.leaseId); }
     } else if (m.t === 'finish') a.result = m.result;
     else if (m.t === 'end') p.end = m;
   }
@@ -441,6 +475,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   async function finish(a, p, code, signal) {
     if (procs.get(a.id) !== p) return;
     procs.delete(a.id);
+    for (const lease of p.leases.values()) { lease.controller.abort(); lease.release?.(); }
+    p.leases.clear();
     clearTimeout(p.kill);
     if (a.state === 'working' && a.workFrom) a.workMs += now() - a.workFrom;
     a.workFrom = null; a.ask = null; a.ended = now(); a.tool = null;
@@ -453,6 +489,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     await record(a);
     tell(a.state === 'done' ? 'done' : a.state === 'failed' ? 'fail' : 'gone', a);
     log('agent_end', { id: a.id, state: a.state, reason: a.reason ?? null, turns: a.turns, in: a.tokens.in, out: a.tokens.out, ms: a.workMs });
+    for (const listener of settledListeners) { try { listener(pub(a)); } catch (e) { log('agent_listener', { id: a.id, error: String(e.message) }); } }
   }
   // A copy of each file it made goes where they asked; nothing there is overwritten.
   async function deliver(a) {
@@ -494,6 +531,12 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   function answer(id, allow) {
     const a = agents.get(String(id)), p = procs.get(String(id));
     if (!a?.ask || !p) return false;
+    if (!allow && a.swarmId) {
+      // A rejected operation must never be reassigned to another worker.
+      stop(a.id, {state:'failed',reason:'Permission denied by user.'});
+      config.swarmDenied?.(a.swarmId);
+      return true;
+    }
     p.child.send({ t: 'reply', id: a.ask.id, value: !!allow });
     resume(a);
     return true;
@@ -596,6 +639,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   return {
     tools, loaded, check, stop, answer, openFile, openFolder, dismiss, steer, report,
     start, get: (id) => agents.get(String(id)), list: () => [...agents.values()],
+    onSettled: (listener) => { settledListeners.add(listener); return () => settledListeners.delete(listener); },
     running: () => running().length,
     news: () => agentNews([...agents.values()], { launchAt }),
     markTold: (ids) => { for (const id of ids ?? []) { const a = agents.get(String(id)); if (a && a.told === false) { a.told = true; saveState(a); } } },

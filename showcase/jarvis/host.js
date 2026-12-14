@@ -535,6 +535,7 @@
     Jarvis.wake?.(); // the frame loop naps while the sidekick is hidden
     if (m.kind === 'speech') { Jarvis.voiceOut?.handle(m); return; } // plays on, even while it changes screens
     if (m.kind === 'execution_activity') { Jarvis.executionActivity?.update(m); return; }
+    if (m.kind === 'swarm') { Jarvis.swarmHome?.event(m.event); return; }
     if (held) { held.q.push(m); return; }
     if (m.kind === 'notch') { if (Jarvis.notch) { Jarvis.notch.enabled = !!m.on; if (m.style) Jarvis.notch.style = m.style; if (!m.on) Jarvis.notch.close(); } return; }
     if (m.kind === 'sound') { if (Jarvis.sfx) Jarvis.sfx.enabled = m.on; return; }

@@ -135,7 +135,7 @@ const harmless = (args) => Array.isArray(args?.steps) && args.steps.length > 0 &
  *  current request's number (a Classic message or a Live turn); the repeat count starts over with each new one.
  *  goals: also stop failing act_in_app by goal and count (GOAL_LIMIT, FAIL_LIMIT); off for the operator agent, whose
  *  whole job is one request. */
-export function guardTools(tools, { log = () => {}, activity = null, request = () => 0, goals = false, journal } = {}) {
+export function guardTools(tools, { log = () => {}, activity = null, request = () => 0, goals = false, journal, acquire = null } = {}) {
   const observer = log;
   let last = null; // the latest call that ran in this request: { key, sig, same, req }
   let fails = { req: null, n: 0, by: new Map(), free: 0 }; // failed act_in_app calls this request, in all and by goal
@@ -186,14 +186,17 @@ export function guardTools(tools, { log = () => {}, activity = null, request = (
       try { log('tool_started', { id, name: t.name }, terminal); } catch {}
       let raw, err = null;
       let receipt;
+      let release;
       try {
         if (journal) {
           ctx?.signal?.throwIfAborted();
           receipt = await journal.begin(t.name, args, `${t.name}|${JSON.stringify(sorted(args ?? {}))}`, req);
           ctx?.signal?.throwIfAborted();
         }
+        if (acquire) { release = await acquire(t.name, args, ctx); ctx?.signal?.throwIfAborted(); }
         raw = await runInspection(run, this, args, ctx, t.name, log, id, current);
       } catch (e) { err = e; }
+      finally { try { await release?.(); } catch (e) { err ??= e; } }
       const failure = err ?? (raw?.isError === true ? new Error(signalOf(raw) || 'Tool reported failure') : null);
       if (receipt) {
         try { await journal.settle(receipt, failure || ctx?.signal?.aborted ? 'failed' : 'completed'); }

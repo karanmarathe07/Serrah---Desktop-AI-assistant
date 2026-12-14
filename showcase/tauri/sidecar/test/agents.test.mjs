@@ -97,9 +97,11 @@ for (const n of ['browser_eval', 'browser_console', 'browser_network', 'browser_
   assert.equal(ok.error, undefined);
   assert.deepEqual(ok.result.files.map((f) => [f.rel, f.name, f.what]), [['files/index.html', 'index.html', 'the page']], 'found once, also without files/');
   assert.equal(ok.result.needs_you, null);
-  assert.match(checkFinish({ outcome: 'x'.repeat(91), files: [] }, { dir }).error, /under 90/);
+  assert.equal(checkFinish({ outcome: 'x'.repeat(91), files: [] }, { dir }).result.outcome.length, 90, 'a long outcome is trimmed');
   assert.match(checkFinish({ outcome: '', files: [] }, { dir }).error, /missing/);
-  assert.match(checkFinish({ outcome: 'ok', needs_you: 'y'.repeat(71) }, { dir }).error, /under 70/);
+  assert.equal(checkFinish({ outcome: 'ok', needs_you: 'y'.repeat(71) }, { dir }).result.needs_you.length, 70, 'a long needs_you is trimmed');
+  assert.equal(checkFinish({ outcome: 'ok', needs_you: 'None' }, { dir }).result.needs_you, null, '"None" needs_you means nothing is needed');
+  assert.equal(checkFinish({ outcome: 'ok', needs_you: 'N/A' }, { dir }).result.needs_you, null);
   assert.match(checkFinish({ outcome: 'ok', files: [{ path: 'files/nope.html' }] }, { dir }).error, /doesn't exist/);
   assert.match(checkFinish({ outcome: 'ok', files: [{ path: path.join(root, 'secret.txt') }] }, { dir }).error, /isn't in your folder/);
   assert.match(checkFinish({ outcome: 'ok', files: [{ path: '../secret.txt' }] }, { dir }).error, /isn't in your folder/);
@@ -116,10 +118,14 @@ for (const n of ['browser_eval', 'browser_console', 'browser_network', 'browser_
     fs.symlinkSync(path.join(root, 'secret.txt'), path.join(dir, 'files', 'link.txt'));
     assert.match(checkFinish({ outcome: 'ok', files: [{ path: 'files/link.txt' }] }, { dir }).error, /isn't in your folder/, 'a link out of the folder is not its file');
   } catch (e) { if (process.platform !== 'win32') throw e; }
-  // report: needed for an answer, at most 1,200 characters; place: a real folder or file, or a web address.
+  // report: needed for an answer, clipped to 1,200 characters; a longer one is trimmed, not refused.
   assert.match(checkFinish({ outcome: 'Found it.' }, { dir, returns: 'answer' }).error, /report is missing/);
   assert.equal(checkFinish({ outcome: 'Made it.', files: [{ path: 'files/index.html' }] }, { dir }).result.report, null, 'optional for files');
-  assert.match(checkFinish({ outcome: 'ok', report: 'r'.repeat(1201) }, { dir, returns: 'answer' }).error, /under 1200/);
+  const long = checkFinish({ outcome: 'ok', report: 'r'.repeat(1201) }, { dir, returns: 'answer' });
+  assert.equal(long.error, undefined);
+  assert.equal(long.result.report.length, 1200);
+  assert.ok(long.result.report.endsWith('…'));
+  assert.equal(checkFinish({ outcome: 'o'.repeat(140) }, { dir }).result.outcome.length, 90, 'a long outcome is trimmed');
   const ans = checkFinish({ outcome: 'GPT-6 is the newest.', report: '  GPT-6 came out.\n\n\n\nSources: x  ', place: 'https://example.com/news' }, { dir, returns: 'answer' });
   assert.equal(ans.error, undefined);
   assert.deepEqual([ans.result.report, ans.result.place, ans.result.files], ['GPT-6 came out.\n\nSources: x', { kind: 'url', url: 'https://example.com/news', name: 'example.com' }, []]);

@@ -13,7 +13,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "./bundle.sh",
+    "build": "node bundle.mjs",
     "test": "node test/run.mjs",
     "test:live": "node bench/memory.mjs",
     "coverage": "c8 --all --src . --exclude \"test/**\" --exclude \"bench/**\" --exclude \"node_modules/**\" --exclude \"beats/**\" --exclude \"dist/**\" --reporter=text-summary --reporter=json-summary node test/run.mjs"
@@ -25,6 +25,8 @@
     "@kenkaiiii/gg-ai": "5.108.0",
     "@kenkaiiii/gg-core": "5.108.0",
     "@kenkaiiii/ggcoder": "5.108.0",
+    "exceljs": "4.4.0",
+    "pptxgenjs": "4.0.1",
     "yaml": "2.8.2",
     "zod": "4.6.7"
   },

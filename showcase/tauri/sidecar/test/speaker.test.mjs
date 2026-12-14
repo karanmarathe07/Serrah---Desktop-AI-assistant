@@ -301,8 +301,12 @@ console.log('speaker beat variety: passed');
 { // Every look's voice has every beat recorded, in both paid models (re-run beats/make.mjs after changing BEATS).
   const side = readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
   const { DEFAULT_VOICE } = await import('../fish.mjs');
-  const voices = [DEFAULT_VOICE, ...[...side.matchAll(/\['\w+', '[^']+', '([0-9a-f]{32})'\]/g)].map((m) => m[1])];
+  const voices = [...side.matchAll(/\['\w+', '[^']+', '([0-9a-f]{32})'\]/g)].map((m) => m[1]);
+  assert.ok(voices.length >= 6, 'all current looks are covered');
+  // The retired blob voice has no packaged clips. User-saved voices can still use live TTS.
   const get = bundledBeats();
+  if (FISH_MODELS.some(model => get(DEFAULT_VOICE, model))) voices.push(DEFAULT_VOICE);
+
   for (const v of voices) for (const m of FISH_MODELS) {
     const set = get(v, m);
     assert.ok(set, `beats for ${v} on ${m}`);

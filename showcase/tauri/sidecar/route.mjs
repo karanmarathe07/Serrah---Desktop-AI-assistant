@@ -157,6 +157,11 @@ export function findModelByName(name, candidates, defaults = {}) {
   if (direct) return { provider: direct.provider, model: direct.id, spec: spec.spec, name: direct.name ?? direct.id };
   const { byWord, words } = index(candidates);
   const low = n.toLowerCase();
+  // An exact label or id ("GLM 5.3 Flash") wins outright: word matching depends on provider keywords, so a
+  // custom model under the local provider can be missed entirely (its provider has no keyword entry).
+  const flat = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const exact = candidates.find((c) => [c.name, c.id].some((v) => v && flat(v) === flat(low)));
+  if (exact) return { provider: exact.provider, model: exact.id, spec: `${exact.provider}:${exact.id}`, name: exact.name ?? exact.id };
   for (const w of low.split(/[^a-z0-9.]+/)) {
     if (!words.has(w)) continue;
     const c = resolve(w, n, candidates, defaults, byWord);
