@@ -1,6 +1,19 @@
 # Jarvis / Serrah development handover
 
-Updated: 13 December 2026 (Asia/Calcutta).
+Updated: 19 December 2026 (Asia/Calcutta).
+
+## Publication update — 19 December 2026
+
+The remaining working tree was consolidated into logical commits and pushed to Serrah `main` and `feat/skills-runtime`
+(see `git log` for current HEAD). Release `v0.2.13` was tagged; the release workflow builds draft installers from that
+tag. The historical snapshot notes below are retained as written; consult `git status` and `git log` for the published
+state.
+
+- Local maintenance scripts that read or modify this machine's own Jarvis data stay excluded through `.git/info/exclude`.
+- The full sidecar suite passed locally except a bundled-FFmpeg branch in `browser.test.mjs`, which was corrected and re-run.
+  Speaker tests pass. Windows hands logic tests (`cargo test --release` in `hands-win`) pass.
+- Context v2/local retrieval and continuous-learning candidates remain opt-in experiments behind `JARVIS_CONTEXT_V2=1`
+  and `JARVIS_CONTINUOUS_LEARNING=1`; their docs still record the outstanding verification limits.
 
 ## Publication update — 13 December 2026
 
