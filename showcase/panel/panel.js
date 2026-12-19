@@ -385,7 +385,7 @@
       el('span', { className: 'meta', textContent: ago(r.at) })), { label: 'Recent' });
     return [
       el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('h2', { textContent: 'Recent' })), box),
-      foot(state.usage ? el('p', { className: 'usage', textContent: `Today: ${state.usage.requests} request${state.usage.requests === 1 ? '' : 's'} · ${tokens(state.usage.tokens)} tokens` }) : null, nav),
+      foot(state.usage ? el('p', { className: 'usage', textContent: `Today: ${state.usage.requests} request${state.usage.requests === 1 ? '' : 's'} · ${tokens(state.usage.tokens)} tokens processed${state.usage.cached ? ` (${tokens(state.usage.cached)} cached)` : ''}` }) : null, nav),
     ];
   }
 
@@ -509,7 +509,19 @@
         link('View', () => act(`skill:view:${x.slug}`, true), { k: `skill:view:${x.slug}`, aria: `View the skill ${x.name}` }),
         x.readonly ? null : armed('Remove', 'Confirm', `skill:forget:${x.slug}`, `skill:forget:${x.slug}`, `Remove the skill ${x.name}`))),
     { label: 'Skills', empty: `None yet. Say “remember how to do this” after I've done something.` });
-    return { body: [el('div', { className: 'group paged' }, box)], foot: foot(k.length ? el('p', { className: 'usage', textContent: `${k.length} skill${k.length === 1 ? '' : 's'}` }) : null, nav) };
+    const pending = state.learningCandidates;
+    const review = Array.isArray(pending) ? group('Pending learning candidates', 'Candidates are inactive and cannot yet be approved.', null,
+      ...pending.map(x => el('details', { className: 'setting' },
+        el('summary', { textContent: `Candidate ${x.id.slice(0, 8)}` }),
+        el('pre', { textContent: x.text }),
+        el('p', { textContent: x.screen ? `Screening ${x.screen.status}. ${x.screen.issues.join(' · ')} Independent review and execution verification are still required.` : 'Not screened.' }),
+        link('Screen', () => act(`learning:screen:${x.id}`), {k:`learning:screen:${x.id}`, aria:'Screen this candidate'}),
+        armed('Delete', 'Confirm', `learning:delete:${x.id}`, `learning:delete:${x.id}`, 'Delete this candidate')))) : null;
+    const history = Array.isArray(state.learningExperiences) ? group('Learning history', 'Recent operational summaries, without conversation or tool output.', null,
+      ...state.learningExperiences.map(x => el('div', { className: 'setting' },
+        el('span', {}, el('span', {textContent: `${x.mode} · ${x.outcome}${x.corrected ? ' · corrected' : ''}`}), el('small', {textContent: `${x.createdAt} · ${x.toolCalls} tool calls`})),
+        armed('Delete', 'Confirm', `learning:experience:${x.id}`, `learning:experience:${x.id}`, 'Delete this experience')))) : null;
+    return { body: [el('div', { className: 'group paged' }, box), review, history], foot: foot(k.length ? el('p', { className: 'usage', textContent: `${k.length} skill${k.length === 1 ? '' : 's'}` }) : null, nav) };
   }
   function factList() {
     const f = state.facts, q = ui.q.trim().toLowerCase();
@@ -755,7 +767,7 @@
           el('span', { className: 'acct-label', 'data-tip': tip, tabIndex: 0 }, x.label),
           x.on ? el('span', { className: 'led on', role: 'img', 'aria-label': 'Connected', 'data-tip': 'Connected' }) : null),
         el('span', { className: 'row-btns' },
-          x.ownKey ? link(open ? 'Cancel' : 'Change key', () => toggleKey(kid), { k: `addkey:${kid}`, aria: `${open ? 'Cancel changing' : 'Change'} ${x.label} API key` }) : null,
+          x.ownKey ? link(open ? 'Cancel' : x.on ? 'Change key' : 'Add key', () => toggleKey(kid), { k: `addkey:${kid}`, aria: `${open ? 'Cancel' : x.on ? 'Change' : 'Add'} ${x.label} API key` }) : null,
           open ? null : remove)),
       x.ownKey ? keyForm(kid, x.label, (key) => send({ type: 'panel_custom_key', id: x.id, key })) : null);
   }

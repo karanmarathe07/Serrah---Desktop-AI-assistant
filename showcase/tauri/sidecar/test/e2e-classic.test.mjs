@@ -73,7 +73,7 @@ const noop = async () => {};
 const asked = [];
 const shown = [], committed = [];
 const made = createTools({
-  allowActions: () => true, ask: async (o) => { asked.push(o); return true; }, openUrl: noop, onCommitments: (c) => committed.push(c), showList: () => shown.push(1), fmtWhen: String, commitmentsText: () => '', userName: 'Eric',
+  allowActions: () => true, ask: async (o) => { asked.push(o); return 'Allow'; }, openUrl: noop, onCommitments: (c) => committed.push(c), showList: () => shown.push(1), fmtWhen: String, commitmentsText: () => '', userName: 'Eric',
   ui: (m) => { ui.push(m); if (m.e?.type === 'draw') setImmediate(() => made.ink.started(m.e.id, m.e.seg)); },
   workdir: tmp, fileDir: () => brain, readOnly: () => [path.join(brain, '_raw')],
 });
@@ -148,6 +148,7 @@ if (HANDS_OK) await cp('CP-5b unconfirmed typing: act_in_app says to check the s
   try {
     const [r] = await play([['act_in_app', { target: 'front', steps: [{ do: 'type', text: 'Thank you for watching' }, { do: 'click_text', text: 'Reply' }] }]]);
     assert.ok(r.ok, text(r.result));
+    assert.match(asked.at(-1)?.placeholder ?? '', /could save or submit what you typed/, 'clicking Reply after typing asked first');
     assert.match(r.result, /Not confirmed: /, 'the result flags the unconfirmed typing');
     assert.match(r.result, /take_screenshot/, 'and says to look');
     assert.match(r.result, /before (?:telling|saying)[^\n]*(?:done|sent|replied)/, 'before claiming it went through');
@@ -206,7 +207,7 @@ const TODAY = new Date().toLocaleDateString('en-CA'); // the date line sidekick.
 // A separate tool set, wired like sidekick.mjs (the loop guard with goals on, one request), for the permission and
 // v0.2.8 replays: its own Allow switch, screenshot and loop-guard state.
 const freshTools = ({ actions = true, goals = false } = {}) => {
-  const t = createTools({ allowActions: () => actions, ask: async () => true, ui: () => {}, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Eric', workdir: tmp, fileDir: () => brain, readOnly: () => [path.join(brain, '_raw')] });
+  const t = createTools({ allowActions: () => actions, ask: async () => 'Allow', ui: () => {}, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Eric', workdir: tmp, fileDir: () => brain, readOnly: () => [path.join(brain, '_raw')] });
   const g = guardTools(t.tools, { goals, request: () => 1 });
   return async (calls) => {
     const out = [];
@@ -476,7 +477,7 @@ await cp('CP-8 subagents: researcher report reaches the chat; operator runs scre
     const e2 = await end2;
     assert.equal(e2.type, 'done', e2.agent?.reason);
     const opLog = fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.deepEqual([...opLog[0].tools].sort(), ['act_in_app', 'finish', 'list_windows', 'open', 'plan', 'read_window', 'take_screenshot']);
+    assert.deepEqual([...opLog[0].tools].sort(), ['act_in_app', 'check_form_text_limit', 'find_form_field', 'find_form_text_limits', 'find_window_form_field', 'finish', 'list_windows', 'open', 'plan', 'read_artifact', ...(process.platform === 'win32' ? ['read_form_field'] : []), 'read_window', 'take_screenshot']); // read_artifact: compressed-result retrieval (P0.3)
     assert.deepEqual(opLog.filter((l) => l.name === 'act_in_app').map((l) => l.isError), [false, false, false, true, false, false], 'the operator is loop-guarded, then both sends run');
 
     await assert.rejects(send.execute({ type: 'researcher', title: 'Bad', brief: 'x', continue: 'nope42' }), /The launch failed, so there is no agent/);

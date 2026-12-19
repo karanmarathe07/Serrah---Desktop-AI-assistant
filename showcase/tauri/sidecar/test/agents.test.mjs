@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { AGENT_TYPES, SCREEN_TOOLS, agentNews, agentSystem, canNudge, checkFinish, createAgents, folderName, holdAfterLaunch, liveAgentsText, newsDesk, newsText, toolsFor, wantsAgent } from '../agents.mjs';
+import { AGENT_TYPES, SCREEN_TOOLS, agentNews, agentSystem, canNudge, checkFinish, createAgents, folderName, holdAfterLaunch, liveAgentsText, newsDesk, newsText, toolsFor, wantsAgent, needsExistingBrowser } from '../agents.mjs';
 import { checkLink, checkOpen, checkRead, checkWrite } from '../safety.mjs';
 
 const day = new Date(2026, 10, 13, 14, 5);
@@ -39,12 +39,18 @@ for (const type of AGENT_TYPES.filter((t) => t !== 'operator')) {
 // The operator: a long task in other apps, handed over from a Live call. It gets the same screen tools the chat has
 // (act_in_app with its own allowActions and Allow prompts), and nothing that edits files, runs commands or draws.
 assert.ok(AGENT_TYPES.includes('operator'));
+assert.equal(needsExistingBrowser('Fix the current form in Brave Browser'), true);
+assert.equal(needsExistingBrowser('Test a page in an isolated browser'), false);
+assert.deepEqual(toolsFor('operator', [{name:'browser_open'}, {name:'read_window'}], {existingBrowser:true}).map(t => t.name), ['read_window']);
+assert.deepEqual(toolsFor('operator', [{name:'browser_open'}, {name:'read_window'}]).map(t => t.name), ['browser_open', 'read_window']);
+assert.deepEqual(toolsFor('operator', [{name:'check_form_text_limit'}, {name:'find_form_field'}]).map(t => t.name).sort(), ['check_form_text_limit', 'find_form_field']);
 assert.deepEqual(toolsFor('operator', [...all, { name: 'read_window' }, { name: 'list_windows' }]).map((t) => t.name).sort(), ['act_in_app', 'list_windows', 'open', 'read_window', 'take_screenshot']);
 {
   const s = agentSystem('operator', { dir: '/x/job', userName: 'Ken' });
   assert.ok(!/can't see the screen/.test(s), 'the operator can see the screen');
   assert.match(s, /take_screenshot or browser_snapshot after each step/);
-  assert.match(s, /Use the browser tools, not act_in_app, when the task is inside a web page/);
+  assert.match(s, /existing browser tab or unsaved form, use the desktop tools/);
+  assert.match(s, /Do not submit a form unless requested/);
   assert.match(s, /Ken wants an answer, not a file/, 'it reports back instead of making files');
 }
 assert.deepEqual(toolsFor('hacker', all), [], 'an unknown type gets nothing');

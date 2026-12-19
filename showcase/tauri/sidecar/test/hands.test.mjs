@@ -362,6 +362,90 @@ assert.match(opened, /no app called "NoSuchAppJarvisTest"/, 'treated as a link o
     assert.equal(asks, want, `${JSON.stringify(opts)}: ${want} yes asked for two sends`);
   }
 }
+// A form can submit without a button called "Submit": Return after typing in a field, or clicking a Save/Apply/Next
+// style label, asks first. Search boxes and the browser's address bar/new tab are navigation and don't ask. A no stops
+// before the helper runs (the helper also refuses unconfirmed submit keys/clicks on its own).
+{
+  const prompts = [];
+  let answer = 'Allow';
+  const made = createTools({ allowActions: () => true, ui: () => {}, ask: async (o) => { prompts.push(o.placeholder); return answer; }, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
+  const T = (n) => made.tools.find((t) => t.name === n);
+  const actCalls = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c[0] === 'act').map((c) => JSON.parse(c[1]));
+  const fresh = async () => { made.nextTurn(); await T('read_window').execute({ target: 'front' }, ctx); fs.writeFileSync(log, ''); prompts.length = 0; };
+  // Return after a fill in the same plan: no runs nothing; yes confirms the key step.
+  await fresh(); answer = "Don't allow";
+  await assert.rejects(T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Email', text: 'a@b.com' }, { do: 'key', key: 'return' }] }, ctx), /said no, so I didn't press return/);
+  assert.equal(actCalls().length, 0, 'denied Return never reached the helper');
+  assert.match(prompts.at(-1), /could submit the form/);
+  await fresh(); answer = 'Allow';
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Email', text: 'a@b.com' }, { do: 'key', key: 'return' }] }, ctx);
+  assert.equal(prompts.length, 1);
+  assert.equal(actCalls().at(-1).steps[1].confirmed, true, 'approved Return is marked confirmed for the helper');
+  // A later call in the same request remembers the edit; a new request does not.
+  await fresh(); answer = 'Allow';
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Name', text: 'Ada' }] }, ctx);
+  answer = "Don't allow";
+  await assert.rejects(T('act_in_app').execute({ target: 'front', steps: [{ do: 'key', key: 'return' }] }, ctx), /said no/);
+  assert.equal(actCalls().length, 1, 'the second call stopped before the helper');
+  made.nextTurn(); await T('read_window').execute({ target: 'front' }, ctx); fs.writeFileSync(log, ''); prompts.length = 0; answer = 'Allow';
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'key', key: 'return' }] }, ctx);
+  assert.equal(prompts.length, 0, 'a new request does not carry the old form edit');
+  assert.equal(actCalls().at(-1).steps[0].confirmed, undefined);
+  // Search fill, clicked search box, address bar and new tab + URL remain navigation, even after a form edit.
+  await fresh(); answer = "Don't allow";
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Search', text: 'jarvis' }, { do: 'key', key: 'return' }] }, ctx);
+  assert.equal(prompts.length, 0, 'search box Return is navigation');
+  assert.equal(actCalls().at(-1).steps[1].submit_safe, true);
+  await fresh();
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'key', key: 'cmd+t' }, { do: 'type', text: 'https://example.com' }, { do: 'key', key: 'enter' }] }, ctx);
+  assert.equal(prompts.length, 0, 'new-tab URL Enter is navigation');
+  assert.equal(actCalls().at(-1).steps[2].submit_safe, true);
+  await fresh();
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'click_text', text: 'Search' }, { do: 'type', text: 'query' }, { do: 'key', key: 'return' }] }, ctx);
+  assert.equal(prompts.length, 0, 'clicked search box Return is navigation');
+  assert.equal(actCalls().at(-1).steps[2].submit_safe, true);
+  await fresh();
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'click_text', text: 'Address and search bar' }, { do: 'type', text: 'example.com' }, { do: 'key', key: 'return' }] }, ctx);
+  assert.equal(prompts.length, 0, 'clicked address bar Return is navigation');
+  assert.equal(actCalls().at(-1).steps[2].submit_safe, true);
+  await fresh();
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Email', text: 'a@b.com' }, { do: 'key', key: 'cmd+t' }, { do: 'type', text: 'https://example.com' }, { do: 'key', key: 'enter' }] }, ctx);
+  assert.equal(prompts.length, 0, 'an edit then a new tab URL Enter still navigates');
+  assert.equal(actCalls().at(-1).steps[3].submit_safe, true);
+  // Save/Reply/Next style labels after typing ask; ordinary buttons don't; risky Send asks only once.
+  await fresh(); answer = 'Allow';
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Comment', text: 'Nice post' }, { do: 'click_text', text: 'Reply' }] }, ctx);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /could save or submit what you typed/);
+  assert.equal(actCalls().at(-1).steps[1].confirmed, true);
+  await fresh(); answer = "Don't allow";
+  await assert.rejects(T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Comment', text: 'Nice post' }, { do: 'click_text', text: 'Save' }] }, ctx), /said no, so I didn't click "Save"/);
+  assert.equal(actCalls().length, 0, 'denied submit-like click never reached the helper');
+  await fresh();
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Comment', text: 'Nice post' }, { do: 'click_text', text: 'Preview' }] }, ctx);
+  assert.equal(prompts.length, 0, 'an ordinary button after typing does not ask');
+  assert.equal(actCalls().at(-1).steps[1].confirmed, undefined);
+  // Across calls: fill in one call, Save in the next: the prompt happens and denial stops before the helper.
+  await fresh(); answer = 'Allow';
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Comment', text: 'Nice post' }] }, ctx);
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'click_text', text: 'Save' }] }, ctx);
+  assert.equal(prompts.length, 1, 'the follow-up Save asked after the earlier fill');
+  assert.equal(actCalls().length, 2);
+  assert.equal(actCalls().at(-1).steps[0].confirmed, true);
+  await fresh(); answer = 'Allow';
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Message', text: 'hi' }, { do: 'click_text', text: 'Send' }] }, ctx);
+  assert.equal(prompts.length, 1, 'risky Send asks once');
+  assert.match(prompts[0], /delete, pay, send or sign out/);
+  assert.equal(actCalls().at(-1).steps[1].confirmed, true);
+  // Line breaks in typed/filled text act like Return: ask, deny before the helper, confirm when allowed.
+  await fresh(); answer = "Don't allow";
+  await assert.rejects(T('act_in_app').execute({ target: 'front', steps: [{ do: 'type', text: 'line one\nline two' }] }, ctx), /said no/);
+  assert.equal(actCalls().length, 0, 'denied line-break typing never reached the helper');
+  assert.match(prompts.at(-1), /line break can act like Return/);
+  await fresh(); answer = 'Allow';
+  await T('act_in_app').execute({ target: 'front', steps: [{ do: 'fill', field: 'Bio', text: 'line one\nline two' }] }, ctx);
+  assert.equal(actCalls().at(-1).steps[0].confirmed, true);
+}
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('hands tests: passed');
 

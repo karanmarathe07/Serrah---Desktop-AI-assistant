@@ -32,13 +32,15 @@ const UNIT = (u) => (/^h/i.test(u) ? HOUR : /^m(?!s|illi)/i.test(u) ? MIN : /^(m
 
 /** When the platform says it resets (epoch ms), or null: a retry-after header, "try again in 20 minutes", "resets 3pm". */
 export function resetAt(err, text, now = Date.now()) {
-  const h = err?.headers ?? err?.response?.headers;
-  const ra = (typeof h?.get === 'function' ? h.get('retry-after') : h?.['retry-after']) ?? err?.retryAfter;
-  if (ra != null && ra !== '') {
-    const n = Number(ra);
-    if (Number.isFinite(n)) return now + n * 1000;
-    const d = Date.parse(String(ra));
-    if (Number.isFinite(d)) return d;
+  for (let cause = err, depth = 0; cause && typeof cause === 'object' && depth < 4; cause = cause.cause, depth++) {
+    const h = cause.headers ?? cause.response?.headers;
+    const ra = (typeof h?.get === 'function' ? h.get('retry-after') : h?.['retry-after']) ?? cause.retryAfter;
+    if (ra != null && ra !== '') {
+      const n = Number(ra);
+      if (Number.isFinite(n)) return now + n * 1000;
+      const d = Date.parse(String(ra));
+      if (Number.isFinite(d)) return d;
+    }
   }
   let m = /try again in (\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/i.exec(text);
   if (m) return now + Number(m[1]) * UNIT(m[2]);

@@ -12,7 +12,7 @@ const events = [];
 const noop = async () => {};
 const made = createTools({ allowActions: () => false, ui: (m) => { if (m.kind === 'agent' && m.e?.type === 'draw') { events.push(m.e); setTimeout(() => made.ink.started(m.e.id, m.e.seg), 5); } }, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
 const draw = made.tools.find((t) => t.name === 'draw');
-assert.match(draw.description, /card_size: small for an aside, large for something to read closely/, 'the model is told when to use each');
+assert.match(draw.description, /card_size[^\n]*small for an aside, large for close reading/, 'the model is told when to use each');
 await draw.execute(list('large'), { toolCallId: 'size1' });
 assert.equal(events[0].beats[0].marks[0].card_size, 'large', 'the size reaches the overlay');
 

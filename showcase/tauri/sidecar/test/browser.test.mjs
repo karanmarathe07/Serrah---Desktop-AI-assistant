@@ -20,6 +20,8 @@ import { SLOW_TOOLS, createTools } from '../tools.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-browser-test-'));
 const hasFfmpeg = await new Promise((res) => execFile('ffmpeg', ['-version'], { timeout: 5000, windowsHide: true }, (err, stdout) => res(!err && /ffmpeg version/i.test(String(stdout ?? '')))));
+// The live client uses the bundled launcher when present, which also uses the bundled FFmpeg.
+const liveHasFfmpeg = hasFfmpeg || (resolveAgentBrowser()?.source === 'bundled' && fs.existsSync(new URL('../bundled-assets/browser/ffmpeg.exe', import.meta.url)));
 
 // ---------- pure helpers ----------
 
@@ -333,6 +335,8 @@ const clicksBefore = calls('click').length;
 await assert.rejects(byName.browser_click.execute({ selector: '@e1' }, {}), /Ken said no/);
 assert.match(asks.at(-1), /Delete account/);
 assert.equal(calls('click').length, clicksBefore);
+await assert.rejects(byName.browser_click.execute({ selector: 'Submit' }, {}), /Ken said no/);
+assert.equal(calls('click').length, clicksBefore, 'a denied submit does not run');
 allowConfirm = true;
 assert.match(await byName.browser_click.execute({ selector: '@e1' }, {}), /Clicked "Delete account"/);
 const asksAfterRisky = asks.length;
@@ -545,7 +549,7 @@ if (['off', '0'].includes(process.env.JARVIS_BROWSER_LIVE ?? '')) {
     assert.ok(liveAudit.counts.passes > 0, JSON.stringify(liveAudit.counts));
     await assert.rejects(live.click('#nope-not-here-xyz'), /not found/i);
     await assert.rejects(live.wait({ selector: '#never-appears-xyz', timeoutMs: 1500 }), /timed out/i);
-    if (!hasFfmpeg) {
+    if (!liveHasFfmpeg) {
       await assert.rejects(live.record({ action: 'start', file: path.join(tmp, 'live.webm') }), /FFmpeg/);
     } else {
       const clip = path.join(tmp, 'live.webm');

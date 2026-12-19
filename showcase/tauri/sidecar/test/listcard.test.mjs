@@ -57,6 +57,6 @@ import { LIST_MAX, createLists } from '../draw.mjs';
   made.ink.closed(part);
   assert.equal(made.ink.list(part), null, 'closed on screen: no longer there to change');
   const draw = made.tools.find((t) => t.name === 'draw');
-  assert.match(draw.description, /list \(title, items\): a checklist; the user can tick items off, add items and edit them/);
+  assert.match(draw.description, /list\(title,\s*items\) checklist \(user edits on it reach you next message/);
 }
 console.log('list card tests: passed');

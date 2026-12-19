@@ -28,7 +28,7 @@ export function sideThinking(provider, model, cap) {
   return LEVELS.indexOf(cap) < LEVELS.indexOf(lowest) ? cap : lowest;
 }
 
-async function once({ system, text, provider, model, cc, credsFor, cwd, signal, chatThinking }) {
+async function once({ system, text, provider, model, cc, credsFor, cwd, signal, chatThinking, onUsage }) {
   const thinking = sideThinking(provider, model, chatThinking);
   const common = { model, system, tools: [], maxTurns: 1, thinking, signal };
   const agent = cc
@@ -41,6 +41,7 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
   let out = '';
   for await (const e of agentEvents(agent.prompt(text))) {
     if (e.type === 'text_delta') out += e.text;
+    else if (e.type === 'turn_end' && onUsage) { try { onUsage({ model, in: e.usage?.inputTokens ?? 0, cacheRead: e.usage?.cacheRead ?? 0, cacheWrite: e.usage?.cacheWrite ?? 0, out: e.usage?.outputTokens ?? 0 }); } catch {} }
     else if (e.type === 'error') throw e.error;
   }
   if (!out.trim()) throw new Error('empty reply');
@@ -54,7 +55,7 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
  */
 export async function oneShot(o) {
   const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(o.signal ? [o.signal] : [])]);
-  const first = summaryModelFor(o.provider, o.model);
+  const first = o.sameModel ? o.model : summaryModelFor(o.provider, o.model);
   try {
     return { text: await (o.run ?? once)({ ...o, model: first, signal }), model: first };
   } catch (e) {
@@ -163,8 +164,8 @@ export function oneAtATime() {
 
 /** Whether a finished request may teach a skill: on, enough tools that worked, none that failed, not stopped, a
  *  real request (not a system turn), and no skill saved by hand during it. */
-export function shouldLearn({ on = true, okTools = 0, errors = 0, aborted = false, system = false, saved = false } = {}) {
-  return !!on && okTools >= 5 && errors === 0 && !aborted && !system && !saved;
+export function shouldLearn({ on = true, okTools = 0, errors = 0, aborted = false, system = false, saved = false, privateField = false } = {}) {
+  return !!on && okTools >= 5 && errors === 0 && !aborted && !system && !saved && !privateField;
 }
 
 /** Their next message says the last answer was wrong: then nothing is learned from it. */

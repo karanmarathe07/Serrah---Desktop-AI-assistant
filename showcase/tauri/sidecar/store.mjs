@@ -2,6 +2,7 @@
 // Writes are atomic (temp file, fsync, rename) and serialised per file, files are private (0600),
 // and a file that fails to parse is kept aside as *.corrupt-<time> instead of being overwritten.
 import { dataPaths, jarvisDir } from './datadir.mjs';
+import { searchMessages } from './contextengine.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -102,6 +103,45 @@ export async function archiveFolded(id, messages) {
   await fs.appendFile(path.join(SESSIONS, `${id}.folded.jsonl`), messages.map((m) => JSON.stringify({ at, ...m })).join('\n') + '\n', { mode: 0o600 });
 }
 
+/** Read only the current session's legacy folded records. Preserve line positions as source IDs. */
+export async function readFoldedSession(id) {
+  if (!/^\d{8}-\d{6}-[a-z0-9]{6}$/.test(String(id ?? ''))) return [];
+  let text;
+  try { text = await fs.readFile(path.join(SESSIONS, `${id}.folded.jsonl`), 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  return text.split('\n').map((line, index) => {
+    try { const message = JSON.parse(line); return message && typeof message === 'object' ? { message, sourceId: `archive-${index + 1}` } : null; }
+    catch { return null; }
+  }).filter(Boolean);
+}
+
+/**
+ * Lossless history search (P2.3): sessions on disk are the full record (folded turns survive in
+ * <id>.folded.jsonl), so retrieval scans both — nothing a summary replaced is lost. Read-only; returns
+ * ranked snippets newest-first within score ties. Scans at most the kept sessions, newest files first.
+ */
+export async function searchHistory(query, { limit = 12, dir = SESSIONS } = {}) {
+  if (!String(query ?? '').trim()) return [];
+  let names = [];
+  try { names = (await fs.readdir(dir)).sort().reverse(); } catch { return []; }
+  const hits = [];
+  for (const n of names) {
+    if (hits.length >= limit * 2) break;
+    if (SESSION_FILE.test(n)) {
+      let s = null;
+      try { s = JSON.parse(await fs.readFile(path.join(dir, n), 'utf8')); } catch { continue; }
+      if (!Array.isArray(s?.messages)) continue;
+      for (const h of searchMessages(s.messages, query, { limit })) hits.push({ ...h, sessionId: s.id ?? n, source: 'session' });
+    } else if (/\.folded\.jsonl$/.test(n)) {
+      let text = '';
+      try { text = await fs.readFile(path.join(dir, n), 'utf8'); } catch { continue; }
+      const msgs = text.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+      for (const h of searchMessages(msgs, query, { limit })) hits.push({ ...h, sessionId: n.replace(/\.folded\.jsonl$/, ''), source: 'archive' });
+    }
+  }
+  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
 // Screenshots stay in memory for the current turn only: never written to disk. The marker says the
 // image was really seen, so a resumed session doesn't decide it never got one.
 const SHOT = "[A screenshot was here and you did see it when you answered; the image was removed afterwards to save space, so its absence doesn't mean you didn't see it. The screen has likely changed since: look again before describing or pointing at what's on it now.]";
@@ -140,7 +180,7 @@ const KEEP_SHOTS = 3;
  * message changes at most once and the prompt cache keeps hitting. If the history is over budget, the
  * oldest exchanges are dropped (cutting at a user message so tool calls stay paired).
  */
-export function fitContext(messages, { budgetTokens, force = false }) {
+export function fitContext(messages, { budgetTokens, force = false, preserveOldWindowReads = false }) {
   // Images come from screenshot tool results and from area snaps in the user's own message.
   const hasImage = (m) => m.role === 'tool'
     ? m.content.some((r) => Array.isArray(r.content) && r.content.some((p) => p?.type === 'image'))
@@ -153,7 +193,7 @@ export function fitContext(messages, { budgetTokens, force = false }) {
   for (const m of messages) if (m.role === 'assistant' && Array.isArray(m.content)) for (const p of m.content) if (p?.type === 'tool_call') names.set(p.id, p.name);
   let out = messages.map((m, i) => {
     const old = i < current;
-    if (m.role === 'tool' && old && m.content.some((r) => READ_TOOLS.has(names.get(r.toolCallId)))) {
+    if (!preserveOldWindowReads && m.role === 'tool' && old && m.content.some((r) => READ_TOOLS.has(names.get(r.toolCallId)))) {
       m = { ...m, content: m.content.map((r) => (READ_TOOLS.has(names.get(r.toolCallId)) ? { ...r, content: `${textOfResult(r.content).split('\n')[0]}\n${OLD_READ}` } : r)) };
     }
     if (keepImg.has(i) || !hasImage(m)) return m;
@@ -197,12 +237,12 @@ export function foldPrint(messages) {
 }
 
 /**
- * Which turns to fold: all but the newest ~20K tokens and at least the last two requests, cut at a request so
+ * Which turns to fold: all but the newest ~12K tokens and at least the last two requests, cut at a request so
  * tool calls stay paired. Keep and minimum shrink with a low trigger (tests). An earlier summary at the start
  * is merged into the new one rather than folded as a turn. { ok: false, reason } when there's too little.
  */
 export function planFold(messages, { trigger }) {
-  const keep = Math.min(20_000, trigger / 4), min = Math.min(8_000, trigger / 10);
+  const keep = Math.min(12_000, trigger / 4), min = Math.min(8_000, trigger / 10);
   const start = isSummary(messages[0]) ? 1 : 0;
   const requests = messages.map((m, i) => (i >= start && isRequestMsg(m) ? i : -1)).filter((i) => i >= 0);
   if (requests.length < 3) return { ok: false, reason: 'fewer than three requests' };

@@ -8,7 +8,7 @@ const events = [];
 const noop = async () => {};
 const made = createTools({ allowActions: () => false, ui: (m) => { if (m.kind === 'agent' && m.e?.type === 'draw') { events.push(m.e); setTimeout(() => made.ink.started(m.e.id, m.e.seg), 5); } }, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
 const draw = made.tools.find((t) => t.name === 'draw');
-assert.match(draw.description, /deep: true/, 'the model is told when to use it');
+assert.match(draw.description, /deep:\s*true/, 'the model is told when to use it');
 const card = (title, items) => ({ kind: 'list', title, items });
 const beats = [
   { say: 'The big picture.', marks: [card('overview', ['DNA to mRNA'])] },

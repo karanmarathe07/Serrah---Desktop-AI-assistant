@@ -42,6 +42,7 @@ export function customModelList(saved, allowedProviders = null) {
       ...(m.baseUrl ? { baseUrl: customBaseUrl(m.baseUrl, { defaultV1: m.provider === CUSTOM_ENDPOINT_PROVIDER }) } : {}),
       images: m.images !== false,
       ownKey: m.provider === CUSTOM_ENDPOINT_PROVIDER || !!m.baseUrl || m.ownKey === true,
+      ...(typeof m.keyOf === 'string' && OK_ID.test(m.keyOf) && m.keyOf !== m.id ? { keyOf: m.keyOf } : {}),
     });
     if (out.length >= MAX_CUSTOM_MODELS) break;
   }
@@ -58,12 +59,12 @@ export const runtimeIdOf = (entry) => (entry.provider === CUSTOM_ENDPOINT_PROVID
 
 /** The auth.json credential key for custom entries that hold their own key/baseUrl, else null (uses the provider's). */
 export const storageKeyOf = (entry) => {
-  if (entry.provider === CUSTOM_ENDPOINT_PROVIDER) return localAuthStorageKey(`${LOCAL_CUSTOM_PREFIX}${entry.id}`);
+  if (entry.provider === CUSTOM_ENDPOINT_PROVIDER) return localAuthStorageKey(`${LOCAL_CUSTOM_PREFIX}${entry.keyOf || entry.id}`);
   return entry.ownKey ? `${CUSTOM_KEY_PREFIX}${entry.id}` : null;
 };
 
 /** The local endpoint id (for `auth.setLocalEndpoint` / `auth.removeLocalEndpoint`) when `provider === 'openai-compat'`. */
-export const localEndpointIdOf = (entry) => `${LOCAL_CUSTOM_PREFIX}${entry.id}`;
+export const localEndpointIdOf = (entry) => `${LOCAL_CUSTOM_PREFIX}${entry.keyOf || entry.id}`;
 
 /** Build a gg-core ModelInfo object for `registerRuntimeModels`. */
 export function toCustomModelInfo(entry) {
@@ -177,7 +178,7 @@ export async function saveCustomCredential(auth, entry, key) {
 /** Remove the stored credential for a custom model that stores its own key/baseUrl. */
 export async function removeCustomCredential(auth, entry) {
   if (entry.provider === CUSTOM_ENDPOINT_PROVIDER) {
-    await auth.removeLocalEndpoint(localEndpointIdOf(entry));
+    if (!entry.keyOf) await auth.removeLocalEndpoint(localEndpointIdOf(entry));
     return;
   }
   if (entry.ownKey) {

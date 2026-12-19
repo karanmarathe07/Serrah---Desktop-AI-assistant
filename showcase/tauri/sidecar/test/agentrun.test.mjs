@@ -58,7 +58,7 @@ assert.deepEqual(log.filter((l) => l.isError), [], 'every tool call worked');
 assert.equal(a.dir, path.join(tmp, 'data', 'Jarvis', 'Agents', a.folder), 'its folder is under JARVIS_DATA_DIR');
 // What the model was given: its brief, only its tools, a prompt about its folder.
 assert.match(log[0].prompt, /Brief from Ken:\nMake a landing page for Woof Co\./);
-assert.deepEqual([...log[0].tools].sort(), ['finish', 'list_files', 'plan', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
+assert.deepEqual([...log[0].tools].sort(), ['finish', 'list_files', 'plan', 'read_artifact', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']); // read_artifact: compressed-result retrieval (P0.3)
 assert.ok(log[0].system.includes(`Your folder is ${a.dir}.`));
 assert.equal(a.character, 'ultron');
 assert.match(log[0].system, /rough, cruel, angry, condescending, impatient/i, 'the agent receives its selected persona');
@@ -106,7 +106,7 @@ const c = await mgr.start({ type: 'operator', title: 'YouTube info cards', brief
 const endC = await doneC;
 const logC = fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 assert.equal(endC.type, 'done', `${endC.agent.reason}\n${JSON.stringify(logC, null, 1)}`);
-assert.deepEqual([...logC[0].tools].sort(), ['act_in_app', 'finish', 'list_windows', 'open', 'plan', 'read_window', 'take_screenshot']);
+assert.deepEqual([...logC[0].tools].sort(), ['act_in_app', 'check_form_text_limit', 'find_form_field', 'find_form_text_limits', 'find_window_form_field', 'finish', 'list_windows', 'open', 'plan', 'read_artifact', ...(process.platform === 'win32' ? ['read_form_field'] : []), 'read_window', 'take_screenshot']); // read_artifact: see line 61
 const acts = logC.filter((l) => l.name === 'act_in_app');
 assert.deepEqual(acts.slice(0, 4).map((l) => l.isError), [false, false, false, true], 'the fourth identical scroll is refused');
 // Regression: the operator's tools never start a new request, so one Allow on a Send used to cover every later Send in

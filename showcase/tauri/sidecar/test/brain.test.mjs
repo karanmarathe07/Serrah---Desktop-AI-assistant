@@ -5,6 +5,11 @@ import { foldInput, foldPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, 
 // The summary model is gg-core's cheaper pick, unless the current model is cheaper still.
 assert.equal(summaryModelFor('anthropic', 'claude-opus-5-5'), 'claude-sonnet-5-5', 'Opus folds on Sonnet');
 assert.equal(summaryModelFor('anthropic', 'claude-haiku-5-5'), 'claude-haiku-5-5', 'Haiku is already cheaper than Sonnet');
+{
+  const used = [];
+  await oneShot({ provider: 'anthropic', model: 'claude-opus-5-5', system: 's', text: 't', sameModel: true, run: async ({ model }) => { used.push(model); return '{}'; } });
+  assert.deepEqual(used, ['claude-opus-5-5'], 'context checkpoints use the resolved chat model');
+}
 
 // Side calls think at the model's lowest level, never above the chat's. Regression: Gemini lists only "high",
 // so folds and memory passes ran at high while the chat ran at low.
@@ -69,6 +74,7 @@ console.log('brain tests: passed');
   assert.ok(!shouldLearn({ okTools: 9, aborted: true }), 'stopped');
   assert.ok(!shouldLearn({ okTools: 9, system: true }), 'a reminder or news turn');
   assert.ok(!shouldLearn({ okTools: 9, saved: true }), 'saved by hand already');
+  assert.ok(!shouldLearn({ okTools: 9, privateField: true }), 'private field contents are not sent to the skill-learning pass');
   assert.ok(!shouldLearn({ okTools: 9, on: false }), 'switched off');
   for (const t of ['no, that\'s wrong', 'Nope', 'that is not what I asked', 'it didn\'t work', 'undo that', 'you got the wrong file, wrong one']) assert.ok(soundsWrong(t), t);
   for (const t of ['thanks!', 'now do the same for March', 'nothing else', 'not bad at all, cheers']) assert.ok(!soundsWrong(t), t);

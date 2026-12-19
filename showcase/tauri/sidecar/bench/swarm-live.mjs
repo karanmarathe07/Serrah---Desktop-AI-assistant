@@ -12,7 +12,7 @@ if (!allowActions || !provider || !model) throw Error('Select a model and enable
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-swarm-live-'));
 const data = path.join(root,'Jarvis','Data');
 fs.mkdirSync(data,{recursive:true});
-fs.writeFileSync(path.join(data,'settings.json'), JSON.stringify({provider,model,customModels,allowActions,skipAllow:false,voice:false,onboarded:true,setupVersion:2,swarmEnabled:true,swarmWorkers:10,swarmTokens:500000,learnSkills:false}));
+fs.writeFileSync(path.join(data,'settings.json'), JSON.stringify({provider,model,customModels,allowActions,skipAllow:false,voice:false,onboarded:true,setupVersion:2,swarmEnabled:true,swarmWorkers:10,swarmTokens:500000,learnSkills:process.env.JARVIS_CONTINUOUS_LEARNING === '1'}));
 console.log(data);
 const child = spawn(process.execPath,[fileURLToPath(new URL('../sidekick.mjs',import.meta.url))],{env:{...process.env,JARVIS_DATA_DIR:root,JARVIS_SWARM:'1',JARVIS_SKILL_RUNTIME:'1',JARVIS_AGENT_BROWSER:'off',JARVIS_FAKE_AGENT:''},stdio:['pipe','pipe','pipe']});
 const stderrLog = fs.createWriteStream(path.join(data,'sidecar.stderr.log'));

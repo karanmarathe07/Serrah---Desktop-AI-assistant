@@ -60,12 +60,12 @@ assert.equal(side.split('Amounts, a comparison, a place, dates, a process and ma
 assert.match(side, /A count or total gathered over several pages, files or results: note each one's count in a few words as you go[^\n]*check the total you lead with against the items you then name\./, 'totals are tallied before they are stated');
 // The draw tool spells out every card it can make, and that labels need a look at the picture first.
 const drawText = tools.slice(tools.indexOf("name: 'draw',"), tools.indexOf("name: 'see_photo'"));
-for (const k of ['bars (bars [{label, value, tone}], unit)', 'table (columns [headings], rows [[one cell per column]]', 'flow (nodes [{id, text, shape: box|round|diamond, tone}], links [{from, to, label, flow}]', 'map (region:', 'math (steps [{tex, note}])',
-  'geometry (vertices [{id, x, y}]', 'quiz (questions [{text, options: 2 to 4, answer: the right option word for word, explain}]', 'motion {do: spin|orbit|slide|pulse', 'labels [{text, x, y}]'])
+for (const k of ['bars(bars[{label,value,tone}], unit)', 'table(columns[headings], rows[[cells]]', 'flow(nodes[{id,text,shape:box|round|diamond,tone}], links[{from,to,label,flow}]', 'map(region:', 'math(steps[{tex,note}])',
+  'geometry(vertices[{id,x,y}]', 'quiz(questions[{text, options 2-4, answer = right option word-for-word, explain}]', 'motion{do:spin|orbit|slide|pulse', 'labels[{text,x,y}]'])
   assert.ok(drawText.includes(k), `the draw tool describes: ${k}`);
-assert.match(drawText, /only after see_photo has shown you that same picture/, 'labels come after a look');
-assert.match(drawText, /their score comes to you with their next message, so say a line and stop: never ask the questions in words too, or ask them for their answers or score\./, 'a quiz never asks for the score');
-assert.match(drawText, /your reply after draw never repeats or rephrases it \(no restating the steps\)/, 'beat lines are not said again');
+assert.match(drawText, /only after see_photo showed you that same picture/, 'labels come after a look');
+assert.match(drawText, /score reaches you next message — say a line and stop; never ask the questions\/answers\/score in words/, 'a quiz never asks for the score');
+assert.match(drawText, /your reply after draw must not repeat or rephrase it/, 'beat lines are not said again');
 // A quiz answered on screen reaches the model with the next message, once, and never from an older conversation.
 assert.match(side, /m\.type === 'quiz_done'\) onQuizDone\(/, 'the overlay reports a finished quiz');
 assert.match(side, /const onScreen = \[takeQuizNote\(\), ink\.listNote\(\)\]\.filter\(Boolean\)\.join\(' '\);[^]{0,400}?const stamped = `\[\$\{stampNow\(\)\}\] \$\{text\}\$\{onScreen \? `\\n\(\$\{onScreen\}\)` : ''\}/, 'the score, and lists changed on their cards (#115), ride along with their next message');
@@ -102,7 +102,7 @@ assert.ok(!/fetch_url/.test(side), 'no fetch_url left in the prompt');
 // Scheduled jobs: the memory rule points jobs to schedule_job, whose description tells them from reminders.
 assert.match(side, /Work done for them on a schedule is a job \(schedule_job\), not a reminder\./, 'the prompt tells jobs from reminders');
 assert.match(tools, /Unlike remember_commitment \(a nudge for \$\{userName\} to do something themselves\), the agent does the work/, 'schedule_job says how it differs');
-assert.match(tools, /One saved item covers the whole series: never save one per day\./, 'repeat rules live in remember_commitment');
+assert.match(tools, /One item covers the whole series, never one per day\./, 'repeat rules live in remember_commitment');
 assert.match(side, /Scheduled jobs \(update_job changes them\)/, 'the memory section lists the jobs');
 // Learned skills: the index rides in the memory section, and the prompt says when to read, save and fix one.
 assert.match(side, /Skills you've learned \(use_skill reads the steps\)/, 'the memory section lists the skills');
@@ -170,7 +170,7 @@ console.log('prompt: fill-in ok');
 // box and said "I replied". A send-type click needs a look at the result before it's reported done (Classic and Live
 // share this prompt), and act_in_app's own description says the same.
 assert.match(side, /After a click that sends something \(Reply, Send, Post, Comment, Submit\), take_screenshot and check the result \(the text is posted, the box is cleared\) before you say it's done; never say you replied, sent or posted without that look\./, 'a send is checked on screen before it is claimed');
-assert.match(tools, /After a click that sends \(Reply, Send, Post, Comment, Submit\), take_screenshot to check it went through before saying so\./, 'act_in_app says to check a send');
+assert.match(tools, /After a send-type click \(Reply\/Send\/Post\/Submit\), take_screenshot to verify it went through before saying so\./, 'act_in_app says to check a send');
 // Regression (same session): "draw a diagram of how binary search works" went to the teach skill instead of draw, and
 // after use_skill had returned yt-reply's steps the model read the same SKILL.md again with read_file.
 assert.match(side, /A skill never stands in for a built-in tool: a request to draw, diagram, show or mark something on screen \("draw a diagram of how X works"\) is draw, straight away, even when a skill \(like teach\) also matches\./, 'draw requests use draw, not a skill');

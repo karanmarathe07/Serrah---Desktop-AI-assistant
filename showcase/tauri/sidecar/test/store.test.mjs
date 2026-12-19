@@ -15,6 +15,9 @@ assert.ok(dir.startsWith(process.env.HOME), 'store must live under the test HOME
 
 // One ongoing conversation: nothing makes a session stale by itself (it used to end after 2 h or a new day).
 const s = S.newSession('anthropic', 'claude-haiku-5-5');
+await S.archiveFolded(s.id, [{ role: 'user', content: 'archived exact words' }]);
+assert.deepEqual(await S.readFoldedSession(s.id), [{ message: { at: (await S.readFoldedSession(s.id))[0].message.at, role: 'user', content: 'archived exact words' }, sourceId: 'archive-1' }]);
+assert.deepEqual(await S.readFoldedSession('../outside'), [], 'archive lookup rejects paths');
 assert.equal(S.isStale, undefined, 'no staleness rule');
 s.lastActiveAt = Date.now() - 3 * 864e5;
 
@@ -287,7 +290,7 @@ console.log('store tests: all passed');
   assert.ok(plan.ok, plan.reason);
   assert.equal(conv[plan.end].role, 'user', 'cut at a request');
   const kept = conv.slice(plan.end), keptTokens = S8.approxTokens(kept);
-  assert.ok(keptTokens >= 20_000 && keptTokens < 23_000, `keeps about the newest 20K tokens (${keptTokens})`);
+  assert.ok(keptTokens >= 12_000 && keptTokens < 15_000, `keeps about the newest 12K tokens (${keptTokens})`);
   const ids = new Set(kept.filter((m) => m.role === 'assistant' && Array.isArray(m.content)).flatMap((m) => m.content.map((p) => p.id)));
   for (const m of kept.filter((m) => m.role === 'tool')) for (const r of m.content) assert.ok(ids.has(r.toolCallId), 'tool calls stay paired');
   const next = S8.applyFold(conv, plan, 'They asked about files.');

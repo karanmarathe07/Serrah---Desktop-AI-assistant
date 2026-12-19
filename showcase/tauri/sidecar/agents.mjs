@@ -28,17 +28,24 @@ const WORK_TOOLS = ['read_file', 'list_files', 'search_files', 'write_file', 'ru
 const BROWSER_READ = ['browser_open', 'browser_snapshot', 'browser_get', 'browser_back', 'browser_forward', 'browser_reload', 'browser_click', 'browser_wait', 'browser_scroll', 'browser_tab', 'browser_close'];
 const BROWSER_MAKE = [...BROWSER_READ, 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_eval', 'browser_console', 'browser_errors', 'browser_network', 'browser_screenshot', 'browser_accessibility_audit', 'browser_record'];
 const BROWSER_OPERATE = ['browser_open', 'browser_snapshot', 'browser_get', 'browser_click', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_wait', 'browser_scroll', 'browser_screenshot', 'browser_tab', 'browser_close'];
-export const OPERATOR_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'act_in_app', 'open', ...BROWSER_OPERATE];
+export const OPERATOR_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'read_form_field', 'find_window_form_field', 'act_in_app', 'open', 'check_form_text_limit', 'find_form_field', 'find_form_text_limits', ...BROWSER_OPERATE];
 export const TYPE_TOOLS = {
   maker: [...WORK_TOOLS, ...BROWSER_MAKE],
   researcher: [...WORK_TOOLS, ...BROWSER_READ],
   organizer: WORK_TOOLS,
   operator: OPERATOR_TOOLS,
 };
-export const SCREEN_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'act_in_app', 'draw', 'open', 'see_photo',
+export const SCREEN_TOOLS = ['take_screenshot', 'list_windows', 'read_window', 'read_form_field', 'find_window_form_field', 'act_in_app', 'draw', 'open', 'see_photo',
   'remember_commitment', 'update_commitment', 'forget_fact', 'plan_steps', 'show_list', 'list_commitments', 'about_jarvis'];
 /** The tools an agent of this type gets, from the full set createTools made. */
-export const toolsFor = (type, all) => all.filter((t) => (TYPE_TOOLS[type] ?? []).includes(t.name) && (type === 'operator' || !SCREEN_TOOLS.includes(t.name)));
+// Existing windows and unsaved forms cannot be carried into the isolated browser session.
+// Keep the desktop tools and suppress isolated browser tools for an explicit existing-session task.
+export function needsExistingBrowser(brief) {
+  const text = String(brief ?? '');
+  if (/\b(?:isolated|separate|fresh)\s+(?:browser|session|profile)\b/i.test(text)) return false;
+  return /\bbrave\b|\b(?:existing|current|open|already open|this|my)\s+(?:(?:browser|web)\s+)?(?:tab|page|window|browser|form|session)\b|\bunsaved\s+(?:form|changes|input)\b/i.test(text);
+}
+export const toolsFor = (type, all, {existingBrowser = false} = {}) => all.filter((t) => (TYPE_TOOLS[type] ?? []).includes(t.name) && (type === 'operator' || !SCREEN_TOOLS.includes(t.name)) && !(type === 'operator' && existingBrowser && t.name.startsWith('browser_')));
 
 const pad = (n) => String(n).padStart(2, '0');
 export const dayOf = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -235,7 +242,7 @@ export function agentSystem(type, { dir, userName = 'the user', deliverTo = null
     researcher: answer
       ? 'You find things out. Search the web and read pages, then finish with the answer in report: the answer first, then the key points, then the sources as links. Keep it short and specific. The outcome you finish with is the one-line answer itself. For a page that needs clicking, scrolling or waiting for content, use browser_open, browser_snapshot and browser_get in the automation browser; web_fetch is best for a plain page you only need to read.'
       : 'You find things out. Search the web and read pages, then write the answer to files/notes.md: the answer first, then the key points, then the sources as links. Keep it short and specific. The outcome you finish with is the one-line answer itself. For a page that needs clicking, scrolling or waiting for content, use browser_open, browser_snapshot and browser_get in the automation browser; web_fetch is best for a plain page you only need to read.',
-    operator: `You work other apps on ${userName}'s screen for them: the task in the brief, start to finish, with read_window, act_in_app, open and take_screenshot, plus the browser tools for web pages. Look before you act (read_window, browser_snapshot or take_screenshot), and take_screenshot or browser_snapshot after each step to check it really happened before the next one. Use the browser tools, not act_in_app, when the task is inside a web page: they drive an isolated automation browser and can click, fill and read it reliably; use the desktop tools for other apps. Nothing changed? Don't repeat the step: look at what's actually on screen and try a different one (open the menu or control first, scroll the panel the item is in, pick another button). Never submit payments, send messages or delete things unless the brief clearly asks for exactly that. If you're stuck after a few different tries, stop and say what's in the way in report.`,
+    operator: `You work other apps on ${userName}'s screen for them: the task in the brief, start to finish, with read_window, act_in_app, open and take_screenshot, plus the browser tools for web pages. Look before you act (read_window, browser_snapshot or take_screenshot), and take_screenshot or browser_snapshot after each step to check it really happened before the next one. For the user's existing browser tab or unsaved form, use the desktop tools against that window; the automation browser has a separate session. If the existing tab cannot be controlled, report the limitation. Use the automation browser for pages where a separate session is suitable. For a form correction, verify the field and its limit, change only the requested field, and verify the value and error afterward. On Windows use read_form_field to read a non-sensitive field after read_window, if that tool is available. Accessibility providers can truncate values without reporting it; do not claim completeness without independent evidence. Use check_form_text_limit for explicit word or character limits and find_form_field for observed labels. Do not submit a form unless requested. Nothing changed? Don't repeat the step: look at what's actually on screen and try a different one. Never submit payments, send messages or delete things unless the brief clearly asks for exactly that. If you're stuck after a few different tries, stop and say what's in the way in report.`,
     organizer: `You tidy files and folders. Look first, then write every move or rename you plan to work/plan.md, then do the whole batch in one run_command (one mv -n per line), so ${userName} gives one yes for all of it. Never delete anything: put duplicates and junk in a folder named "To check" instead. ${answer ? 'Your report says what moved where; place is the folder you tidied.' : 'Write what you did to files/changes.md.'}`,
   }[type] ?? '';
   const mode = answer
@@ -249,7 +256,7 @@ ${how}
 ${mode}
 Your folder is ${dir}. What you make for ${userName} goes in files/ (only finished things, with clear names); scratch work, downloads and installed libraries go in work/; anything they sent you is in inputs/. Save what you make with paths starting files/ (like files/poem.md), and save each thing once: no second copies. Relative paths and run_command start in your folder.${deliverTo ? ` When you finish, a copy of what you list is also put in ${deliverTo} for them; don't copy it there yourself.` : ''}
 Find pages with web_search and read them with web_fetch (offset continues a long page); never curl or wget.
-${type === 'organizer' ? '' : 'For a page that needs clicking, filling, scrolling or waiting for content, use the browser_* tools (an isolated automation browser, never the user\'s own browser). Call browser_snapshot before using @refs, and call it again after the page changes. If the tools are not in your list, Agent Browser is not installed: say so and use web_fetch for pages that only need reading.'}
+${type === 'organizer' ? '' : type === 'operator' ? 'The browser_* tools use an isolated session and cannot access the user’s existing tab. Use desktop tools for the user’s existing session. Call browser_snapshot before using @refs and again after page changes. When a visible validation message states a limit, find_form_text_limits can extract an explicit word or character maximum without guessing.' : 'For a page that needs clicking, filling, scrolling or waiting for content, use the browser_* tools (an isolated automation browser, never the user\'s own browser). Call browser_snapshot before using @refs, and call it again after the page changes. If the tools are not in your list, Agent Browser is not installed: say so and use web_fetch for pages that only need reading.'}
 Each time you start a new stage, call plan with one short line (under 60 characters) saying what you're doing now; it shows on your row.
 ${done}
 Overwriting your own files needs no yes. Anything outside your folder, deleting, installing or anything risky asks ${userName} first, and they may say no: then find another way, or say so in needs_you. Some things are blocked for safety; never try to get around a block.
@@ -407,7 +414,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const content = images.length ? [{ type: 'text', text }, ...images] : text;
     await saveState(a);
     agents.set(a.id, a);
-    spawn(a, { t: 'start', agent: { lockTools: !!config.resourceLocks, id: a.id, type: a.type, character: a.character ?? 'jarvis', dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), readOnly: config.readOnly?.() ?? [], maxTurns: LIMITS.turns, ...(a.swarmId ? { swarmId: a.swarmId, taskId: a.taskId, officeOnly: a.officeOnly, swarmReadOnly: a.swarmReadOnly, swarmCorrection: a.swarmCorrection } : {}), ...(a.reviewArtifacts ? { reviewArtifacts: a.reviewArtifacts } : {}) }, model: md, content });
+    spawn(a, { t: 'start', agent: { lockTools: !!config.resourceLocks, id: a.id, type: a.type, existingBrowser: a.type === 'operator' && needsExistingBrowser(a.brief), character: a.character ?? 'jarvis', dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), readOnly: config.readOnly?.() ?? [], maxTurns: LIMITS.turns, ...(a.swarmId ? { swarmId: a.swarmId, taskId: a.taskId, officeOnly: a.officeOnly, swarmReadOnly: a.swarmReadOnly, swarmCorrection: a.swarmCorrection } : {}), ...(a.reviewArtifacts ? { reviewArtifacts: a.reviewArtifacts } : {}) }, model: md, content });
     tell('launch', a);
     log('agent_start', { id: a.id, type: a.type, provider: md.provider, model: md.model, route: md.route, run: a.runs });
     return a;
