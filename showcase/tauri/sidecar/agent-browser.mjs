@@ -8,10 +8,11 @@
 // The CLI's own JSON output is the contract. Only commands verified against agent-browser 0.45.0 are exposed: a11y
 // (axe) is there; `react`/`vitals` are not commands in this version, so no tools claim them.
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { checkBrowserUrl, checkWrite, isRiskyClick, riskyKind } from './safety.mjs';
 
@@ -110,6 +111,10 @@ export function resolveAgentBrowser({ platform = process.platform, arch = proces
   const set = String(env.JARVIS_AGENT_BROWSER ?? '').trim();
   if (OFF.has(set.toLowerCase())) return null;
   if (set) return launcherFrom(set, { platform, execPath, exists });
+  if (platform === 'win32' && arch === 'x64') {
+    const bundled = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bundled-assets', 'browser', 'agent-browser.exe');
+    if (exists(bundled)) return { command: bundled, prefix: [], source: 'bundled' };
+  }
   const roots = [];
   const add = (p) => { if (p && !roots.includes(p)) roots.push(p); };
   add(path.join(path.dirname(execPath), 'node_modules', 'agent-browser'));
@@ -146,6 +151,17 @@ export function resolveAgentBrowser({ platform = process.platform, arch = proces
 }
 
 export const agentBrowserAvailable = (opts) => !!resolveAgentBrowser(opts);
+
+/** Locate the app's clean, bundled Chromium, never a user's browser profile. */
+export function bundledChromium(root = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bundled-assets', 'playwright')) {
+  try {
+    for (const name of readdirSync(root).filter((item) => /^chromium-\d+$/.test(item)).sort().reverse()) {
+      const exe = path.join(root, name, 'chrome-win64', 'chrome.exe');
+      if (existsSync(exe)) return exe;
+    }
+  } catch {}
+  return null;
+}
 
 /** A session name the CLI accepts, namespaced so two Jarvis agents can never share a browser. */
 export function browserSessionName(id = 'main') {
@@ -199,12 +215,15 @@ export function createAgentBrowser({ session = 'main', launcher = resolveAgentBr
     const full = [...(launcher.prefix ?? []), '--session', name, '--json', ...args];
     return new Promise((resolve, reject) => {
       let done = false;
+      const browserExecutable = launcher.source === 'bundled' && !process.env.AGENT_BROWSER_EXECUTABLE_PATH ? bundledChromium() : null;
+      const bundledBin = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bundled-assets', 'browser');
+      const bundledFfmpeg = launcher.source === 'bundled' && existsSync(path.join(bundledBin, 'ffmpeg.exe'));
       const child = execFile(launcher.command, full, {
         timeout,
         maxBuffer: maxOutput,
         windowsHide: true,
         ...(cwd ? { cwd } : {}),
-        env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+        env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0', ...(browserExecutable ? { AGENT_BROWSER_EXECUTABLE_PATH: browserExecutable } : {}), ...(bundledFfmpeg ? { PATH: `${bundledBin}${path.delimiter}${process.env.PATH ?? ''}` } : {}) },
         ...(signal ? { signal } : {}),
       }, (err, stdout, stderr) => {
         if (done) return;
@@ -420,7 +439,9 @@ export function createAgentBrowser({ session = 'main', launcher = resolveAgentBr
       if (!/\.(?:webm|mp4)$/i.test(file)) throw new Error('Recording needs a path ending in .webm or .mp4.');
       const clean = normalizeBrowserUrl(url);
       if (clean) assertBrowserUrl(clean);
-      const ok = await new Promise((resolve) => execFile('ffmpeg', ['-version'], { timeout: 5_000, windowsHide: true }, (err, stdout) => resolve(!err && /ffmpeg version/i.test(String(stdout ?? '')))));
+      const packagedFfmpeg = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bundled-assets', 'browser', 'ffmpeg.exe');
+      const ffmpeg = launcher.source === 'bundled' && existsSync(packagedFfmpeg) ? packagedFfmpeg : 'ffmpeg';
+      const ok = await new Promise((resolve) => execFile(ffmpeg, ['-version'], { timeout: 5_000, windowsHide: true }, (err, stdout) => resolve(!err && /ffmpeg version/i.test(String(stdout ?? '')))));
       if (!ok) throw new Error("Recording needs FFmpeg on PATH (with libvpx and libx264). Install it, then ask again; everything else in the browser works without it.");
       const args = ['record', 'start', file];
       if (clean) args.push(clean);

@@ -6,6 +6,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import { dataPaths } from './datadir.mjs';
 
@@ -49,6 +50,7 @@ export function localModel(model = MODEL) {
   if (!file) return null;
   const candidates = [
     process.env.JARVIS_VOICE_MODEL_FILE,
+    path.join(path.dirname(fileURLToPath(import.meta.url)), 'bundled-assets', 'speech', file.name),
     path.join(modelDir(model), file.name),
     path.join(os.homedir(), 'Downloads', file.name),
     path.join(os.homedir(), 'Desktop', file.name),
@@ -77,7 +79,8 @@ export async function importModel(dir, from, { model = MODEL } = {}) {
   if (!existsSync(destination)) {
     try { await fs.link(from, destination); }
     catch (e) {
-      if (e.code !== 'EXDEV') throw e;
+      // Hard links can be prohibited by Windows policy, the filesystem, or the sandbox even on one volume.
+      if (!['EXDEV', 'EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP'].includes(e.code)) throw e;
       await fs.copyFile(from, destination);
     }
   }
