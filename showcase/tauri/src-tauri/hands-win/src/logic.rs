@@ -306,7 +306,7 @@ pub fn whole_match(m: &str, text: &str, q: &str) -> bool {
 fn risky_words() -> Vec<String> {
     let mut v: Vec<String> = [
         "delete", "remove", "erase", "destroy", "wipe", "reset", "deactivate", "unsubscribe", "pay", "purchase", "buy", "checkout", "check out",
-        "send", "transfer", "withdraw", "uninstall", "empty trash", "discard", "sign out", "log out", "logout", "format", "revoke", "publish",
+        "send", "submit", "transfer", "withdraw", "uninstall", "empty trash", "discard", "sign out", "log out", "logout", "format", "revoke", "publish",
         "eliminar", "borrar", "pagar", "comprar", "enviar", "cerrar sesion", "cerrar sesión", "supprimer", "effacer", "payer", "acheter", "envoyer",
         "se deconnecter", "se déconnecter", "deconnexion", "déconnexion", "loschen", "löschen", "entfernen", "bezahlen", "kaufen", "senden",
         "abmelden", "excluir", "apagar", "terminar sessao", "terminar sessão", "elimina", "cancella", "paga", "acquista", "invia", "esci",
@@ -348,6 +348,42 @@ pub fn risky(s: &str) -> bool {
             l[i..i + p.len()] == p[..] && (i == 0 || !l[i - 1].is_alphabetic()) && l.get(i + p.len()).is_none_or(|c| !c.is_alphabetic())
         })
     })
+}
+
+// Labels that save or submit an edited form without a risky word of their own ("Reply", "Save", "Next").
+// Checked only after text was typed; kept in sync with SUBMIT_LIKE in sidecar/safety.mjs.
+fn submit_words() -> Vec<String> {
+    [
+        "save", "apply", "update", "next", "continue", "finish", "done", "confirm", "ok", "okay", "post", "reply", "comment", "share",
+        "create", "register", "sign up", "sign in", "log in", "join", "subscribe", "book", "reserve", "request", "add", "upload", "submit", "send", "publish",
+        "guardar", "aplicar", "siguiente", "continuar", "responder", "comentar", "compartir", "actualizar", "confirmar", "registrarse", "iniciar sesion", "iniciar sesión",
+        "enregistrer", "appliquer", "suivant", "continuer", "repondre", "répondre", "commenter", "partager", "mettre a jour", "mettre à jour", "confirmer", "s'inscrire", "se connecter",
+        "speichern", "anwenden", "weiter", "fortsetzen", "absenden", "antworten", "kommentieren", "teilen", "aktualisieren", "bestaetigen", "bestätigen", "anmelden", "registrieren",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+const SUBMIT_LIKE_CJK: &[&str] = &[
+    "保存", "提交", "下一步", "继续", "完成", "确认", "发布", "回复", "评论", "分享", "登録", "送信", "次へ", "続ける", "完了", "確認", "投稿", "返信", "コメント", "共有",
+    "저장", "다음", "계속", "완료", "확인", "게시", "답글", "댓글", "공유",
+];
+pub fn submit_like(s: &str) -> bool {
+    if SUBMIT_LIKE_CJK.iter().any(|w| s.contains(w)) {
+        return true;
+    }
+    let l: Vec<char> = s.to_lowercase().chars().collect();
+    submit_words().iter().any(|w| {
+        let p: Vec<char> = w.chars().collect();
+        (0..(l.len() + 1).saturating_sub(p.len())).any(|i| {
+            l[i..i + p.len()] == p[..] && (i == 0 || !l[i - 1].is_alphabetic()) && l.get(i + p.len()).is_none_or(|c| !c.is_alphabetic())
+        })
+    })
+}
+
+/// Typed text with a line break can act like Return (the helper sends \n as the Return key).
+pub fn has_submit_line_break(text: &str) -> bool {
+    text.contains(['\n', '\r'])
 }
 
 /// The waits (by index) that come right after a click or key, so they can end once the page has reacted.
@@ -525,6 +561,15 @@ pub fn parse_combo(combo: &str) -> Option<(u8, u16)> {
         }
     }
     key.map(|k| (mods, k))
+}
+
+/// Return/Enter that could submit a form: plain, or with Ctrl/Win (Shift+Return and Alt+Return are line breaks).
+/// Kept in sync with isSubmitKey in sidecar/safety.mjs.
+pub fn is_submit_key(combo: &str) -> bool {
+    match parse_combo(combo) {
+        Some((mods, 0x0D)) => mods & (MOD_CTRL | MOD_WIN) != 0 || mods & (MOD_SHIFT | MOD_ALT) == 0,
+        _ => false,
+    }
 }
 
 // ---------- precise places: a guess fitted to the pixels ----------
@@ -805,10 +850,14 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("wait at the end after a key can end early", react_waits(&["fill", "key", "wait"]) == vec![2]),
         ("a wait first or after typing runs in full", react_waits(&["wait", "type", "wait", "read_window"]).is_empty()),
         ("each wait after a click counts", react_waits(&["click_at", "wait", "click_at", "wait", "take_screenshot"]) == vec![1, 3]),
-        ("risky labels need a yes", risky("Delete account") && risky("Place your order") && risky("Cancel my subscription") && risky("Löschen") && risky("削除する")),
+        ("risky labels need a yes", risky("Delete account") && risky("Submit form") && risky("Place your order") && risky("Cancel my subscription") && risky("Löschen") && risky("削除する")),
         ("everyday labels don't", !risky("Save") && !risky("Undelete") && !risky("Sender name") && !risky("Cancel") && !risky("Payment details")),
+        ("submit-like labels are contextual", submit_like("Reply") && submit_like("Save changes") && submit_like("Next") && submit_like("保存") && !submit_like("Saved") && !submit_like("Address") && !submit_like("Settings")),
+        ("a line break in typed text can act like Return", has_submit_line_break("one\ntwo") && has_submit_line_break("one\r\n") && !has_submit_line_break("one two")),
         ("cmd is Ctrl on Windows", parse_combo("cmd+a") == Some((MOD_CTRL, 0x41)) && parse_combo("Cmd + S") == Some((MOD_CTRL, 0x53))),
         ("named and symbol keys", parse_combo("return") == Some((0, 0x0D)) && parse_combo("shift+tab") == Some((MOD_SHIFT, 0x09)) && parse_combo("*") == Some((MOD_SHIFT, 0x38)) && parse_combo("+") == Some((MOD_SHIFT, 0xBB))),
+        ("return or cmd+return could submit a form", is_submit_key("return") && is_submit_key("Enter") && is_submit_key("cmd+return") && is_submit_key("ctrl+enter")),
+        ("shift+return and alt+return are line breaks, not submits", !is_submit_key("shift+return") && !is_submit_key("alt+enter") && !is_submit_key("tab") && !is_submit_key("")),
         ("cmd++ zooms in, ctrl+end goes to the end", parse_combo("cmd++") == Some((MOD_CTRL | MOD_SHIFT, 0xBB)) && parse_combo("ctrl+end") == Some((MOD_CTRL, 0x23))),
         ("unknown keys fail", parse_combo("cmd+banana").is_none() && parse_combo("").is_none()),
         ("terminals and password apps are hands-off", hands_off("cmd") == Some("Command Prompt") && hands_off("WindowsTerminal").is_some() && hands_off("KeePassXC").is_some()),

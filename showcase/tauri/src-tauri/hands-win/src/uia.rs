@@ -441,6 +441,22 @@ pub fn readable_value(el: &IUIAutomationElement) -> Option<String> {
         el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).and_then(|p| p.DocumentRange()).and_then(|r| r.GetText(4000)).ok().map(|t| t.to_string())
     }
 }
+
+/// Read one field without silently truncating it. A too-large or inaccessible value is an error.
+pub fn bounded_field_value(el: &IUIAutomationElement) -> Result<String, &'static str> {
+    let text = unsafe {
+        if let Ok(v) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).and_then(|p| p.CurrentValue()) {
+            v.to_string()
+        } else {
+            el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                .and_then(|p| p.DocumentRange()).and_then(|r| r.GetText(10000))
+                .map_err(|_| "The field does not expose a readable value.")?.to_string()
+        }
+    };
+    // Chromium's UI Automation provider can silently cap values at 10,000 units.
+    if text.encode_utf16().count() >= 10000 { return Err("The field is too large to read safely in one call."); }
+    Ok(text)
+}
 pub fn value(el: &IUIAutomationElement) -> String {
     unsafe {
         if let Ok(v) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).and_then(|p| p.CurrentValue()) {

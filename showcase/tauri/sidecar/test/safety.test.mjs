@@ -188,13 +188,38 @@ console.log('safety tests: passed');
 // Regression: asked to "show" the Delete account button, Sidekick clicked it. These clicks now need a yes.
 {
   const { isRiskyClick } = await import('../safety.mjs');
-  for (const l of ['Delete account', 'Remove', 'Pay now', 'Buy', 'Place order', 'Checkout', 'Send', 'Send message', 'Transfer', 'Unsubscribe',
+  for (const l of ['Delete account', 'Remove', 'Pay now', 'Buy', 'Place order', 'Checkout', 'Send', 'Send message', 'Submit', 'Submit form', 'Transfer', 'Unsubscribe',
     'Cancel subscription', 'Cancel my plan', 'Sign out', 'Log out', 'Empty Trash', 'Discard changes', 'Reset settings', 'Deactivate', 'Publish', 'Uninstall'])
     assert.ok(isRiskyClick(l), `"${l}" needs a yes`);
   for (const l of ['Settings', 'Save comment', 'Billing', 'Notifications', 'Projects', 'Help', 'Next', 'Open', 'Cancel', 'OK', 'Reload',
-    'Address and search bar', 'Weekly digest', 'Sending tips', 'Payment history', 'Buyer guide'])
+    'Address and search bar', 'Weekly digest', 'Sending tips', 'Submission guidelines', 'Payment history', 'Buyer guide'])
     assert.ok(!isRiskyClick(l), `"${l}" is a normal click`);
   console.log('risky click tests: passed');
+}
+
+// A form can submit with no button called "Submit": Return after typing in a field, or Save/Apply/Next style labels.
+// Search boxes and browser chrome are navigation instead.
+{
+  const { hasSubmitLineBreak, isAddressBarKey, isAddressBarLabel, isSearchFieldLabel, isSubmitKey, isSubmitLikeLabel } = await import('../safety.mjs');
+  for (const k of ['return', 'Return', 'enter', 'ENTER', 'cmd+return', 'ctrl+enter', 'command+Return', 'win+enter', 'meta+enter', 'cmd+shift+return'])
+    assert.ok(isSubmitKey(k), `"${k}" could submit`);
+  for (const k of ['shift+return', 'alt+enter', 'option+return', 'tab', 'escape', 'cmd+a', 'return+cmd', ''])
+    assert.ok(!isSubmitKey(k), `"${k}" is not a plain submit or a line break`);
+  for (const l of ['Save', 'Save changes', 'Apply', 'Next', 'Continue', 'Done', 'Reply', 'Post comment', 'Share', 'Update profile', 'OK', '保存', '下一步', '返信', '댓글'])
+    assert.ok(isSubmitLikeLabel(l), `"${l}" is submit-like after typing`);
+  for (const l of ['Saved', 'Settings', 'Address', 'Location', 'Nextcloud', 'Bookmark', 'Application', 'Commentary', 'Profile', 'Search', 'Delete account'])
+    assert.ok(!isSubmitLikeLabel(l), `"${l}" is not submit-like`);
+  for (const l of ['Search', 'Search Amazon', 'Query', 'Filter by date', '搜索'])
+    assert.ok(isSearchFieldLabel(l), `"${l}" is a search field`);
+  assert.ok(!isSearchFieldLabel('Research'), 'not inside other words');
+  for (const l of ['Address and search bar', 'Search or type URL', 'Search with Google or enter address', 'Smart Search Field', 'New Tab'])
+    assert.ok(isAddressBarLabel(l), `"${l}" is browser chrome`);
+  for (const l of ['Address', 'Email address', 'Location', 'Home address', 'Delivery address'])
+    assert.ok(!isAddressBarLabel(l), `"${l}" is not the browser's address bar`);
+  for (const k of ['cmd+t', 'Cmd+L', 'ctrl+t', 'ctrl+l', 'alt+d', 'option+d']) assert.ok(isAddressBarKey(k), `"${k}" focuses the address bar`);
+  for (const k of ['cmd+a', 'cmd+n', 'ctrl+shift+t']) assert.ok(!isAddressBarKey(k), `"${k}" is not an address bar key`);
+  assert.ok(hasSubmitLineBreak('line one\nline two') && hasSubmitLineBreak('\n') && !hasSubmitLineBreak('one line'), 'line break detection');
+  console.log('submit confirmation tests: passed');
 }
 
 // The activity log never keeps what was typed into forms or files, only its length.

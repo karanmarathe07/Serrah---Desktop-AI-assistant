@@ -176,6 +176,8 @@ struct Ctx {
     i: usize,
     clicked_spot: bool,
     switched: bool,
+    /// Text was entered into a field in this plan: Return/Enter could submit the form (needs confirmed/submit_safe).
+    form_edited: bool,
 }
 
 fn s_str<'a>(s: &'a Value, k: &str) -> Option<&'a str> {
@@ -517,15 +519,23 @@ impl Ctx {
                 if pressing && risky(&label) && !confirmed {
                     return Err(format!("Stopped before clicking \"{label}\": it could delete, pay, send or sign out, and the user hasn't said yes to that. Tell them, and let them click it themselves."));
                 }
+                let safe_submit = confirmed || s.get("submit_safe").and_then(Value::as_bool) == Some(true);
+                if pressing && self.form_edited && submit_like(&label) && !safe_submit {
+                    return Err(format!("Stopped before clicking \"{label}\": you've typed into a field, so this could save or submit the form, and the user hasn't said yes to that. Tell them, and let them click it themselves."));
+                }
                 let or = |d: &str| if label.is_empty() { d.to_string() } else { label.clone() };
                 if what == "set" {
                     let text = s_str(s, "text").unwrap_or("");
+                    if has_submit_line_break(text) && !safe_submit {
+                        return Err(format!("Stopped before setting \"{}\": the text has a line break, which can act like Return and submit the form, and the user hasn't said yes to that.", or("that field")));
+                    }
                     if !self.type_into(&e, text).0 {
                         if B.lock().unwrap().user_busy {
                             return Err(self.busy());
                         }
                         return Err(format!("Step {n}: couldn't put the cursor in \"{}\", so nothing was typed.", or("that field")));
                     }
+                    self.form_edited = true;
                     self.done.push(format!("set {}", or(&format!("field {}", info["id"]))));
                 } else if what == "focus" {
                     focus(&e.el);
@@ -604,6 +614,10 @@ impl Ctx {
                 if risky(&text) && !confirmed {
                     return Err(format!("Stopped before clicking \"{text}\": it could delete, pay, send or sign out, and the user hasn't said yes to that. Tell them, and let them click it themselves."));
                 }
+                let safe_submit = confirmed || s.get("submit_safe").and_then(Value::as_bool) == Some(true);
+                if self.form_edited && submit_like(&text) && !safe_submit {
+                    return Err(format!("Stopped before clicking \"{text}\": you've typed into a field, so this could save or submit the form, and the user hasn't said yes to that. Tell them, and let them click it themselves."));
+                }
                 self.emit_step("click_text", Some(&e), None, &text, None);
                 let pressed = match tree.index_of(&e.el) {
                     Some(k) => tree.press_text(k),
@@ -627,11 +641,18 @@ impl Ctx {
                     return Err(format!("Step {n}: the cursor isn't in a text field, so typing would go nowhere. {tip}"));
                 }
                 let text = s_str(s, "text").unwrap_or("");
+                let safe_submit = confirmed || s.get("submit_safe").and_then(Value::as_bool) == Some(true);
+                if has_submit_line_break(text) && !safe_submit {
+                    return Err(format!("Stopped before typing text with a line break: it can act like Return and submit the form, and the user hasn't said yes to that. Tell them, and let them press it themselves."));
+                }
                 let password = focus_el.as_ref().is_some_and(|f| unsafe { f.0.CurrentIsPassword() }.is_ok_and(|b| b.as_bool()));
                 let before = focus_el.as_ref().and_then(|f| readable_value(&f.0));
                 let into = focus_el.as_ref().map(|f| empty_node(f.0.clone(), password));
                 self.emit_step("type", into.as_ref(), None, "", Some(text));
                 type_text(text);
+                if !text.is_empty() {
+                    self.form_edited = true;
+                }
                 // Typing the app dropped must stop here: a following Return would submit whatever the field held before.
                 // A field with nothing to read back can't be checked: unconfirmed (as on the Mac), not a stop.
                 let mut unconfirmed = false;
@@ -675,6 +696,10 @@ impl Ctx {
                     return Err(format!("Step {n}: no text field called \"{name}\" here. Check its label with read_window."));
                 };
                 let label = Some(label_of(&info)).filter(|l| !l.is_empty()).unwrap_or(name.clone());
+                let safe_submit = confirmed || s.get("submit_safe").and_then(Value::as_bool) == Some(true);
+                if has_submit_line_break(text) && !safe_submit {
+                    return Err(format!("Stopped before filling \"{label}\": the text has a line break, which can act like Return and submit the form, and the user hasn't said yes to that."));
+                }
                 self.emit_step("fill", Some(&e), None, &label, Some(text));
                 let r = self.type_into(&e, text);
                 if B.lock().unwrap().user_busy {
@@ -695,6 +720,7 @@ impl Ctx {
                     }
                     return Err(format!("Step {n}: typed into \"{label}\" but it shows \"{}\". If a cookie banner or pop-up covers the page, close it first (click_text its button), then fill again; otherwise check the field with read_window.", prefix(&shows, 80)));
                 }
+                self.form_edited = true;
                 self.done.push(format!("{label} = \"{}\"", if e.password { "••••".into() } else { prefix(&shows, 60) }));
                 self.controls = walk(&self.w);
             }
@@ -721,6 +747,7 @@ impl Ctx {
                 if risky(&option) && !confirmed {
                     return Err(format!("Stopped before choosing \"{option}\": it could delete, pay, send or sign out, and the user hasn't said yes to that."));
                 }
+                self.form_edited = true;
                 if !expand(&e.el) {
                     self.activate(&e)?;
                 }
@@ -834,6 +861,10 @@ impl Ctx {
             }
             "key" => {
                 let key = s_str(s, "key").unwrap_or("");
+                let safe = confirmed || s.get("submit_safe").and_then(Value::as_bool) == Some(true);
+                if is_submit_key(key) && self.form_edited && !safe {
+                    return Err(format!("Stopped before pressing \"{key}\": it could submit the form, and the user hasn't said yes to that. Tell them, and let them press it themselves."));
+                }
                 self.emit_step("key", None, None, key, None);
                 if !press_key(key) {
                     return Err(format!("Step {n}: unknown key {key}"));
@@ -943,7 +974,7 @@ pub fn act(arg: &str) -> ! {
     if !bg && !bring_to_front(&w) {
         out(json!({ "ok": false, "error": format!("Couldn't bring {} to the front, so nothing was typed or clicked. Ask the user to click its window once, then try again.", w.app), "done": [] }));
     }
-    let mut c = Ctx { controls: walk(&w), w, target, done: vec![], i: 0, clicked_spot: false, switched: false };
+    let mut c = Ctx { controls: walk(&w), w, target, done: vec![], i: 0, clicked_spot: false, switched: false, form_edited: false };
     progress(json!({ "ev": "start", "window": win_info(&c.w), "steps": steps.len() }));
     let dos: Vec<&str> = steps.iter().map(|s| s_str(s, "do").unwrap_or("")).collect();
     let early = react_waits(&dos);

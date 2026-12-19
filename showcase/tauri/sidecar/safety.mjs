@@ -93,12 +93,41 @@ const bothOf = (abs) => { const r = realOf(abs); return samePath(r, abs) ? [abs]
 
 // Buttons that delete, pay, send or sign out: Sidekick needs the user's yes before clicking one,
 // even if it was asked to "show" it. Kept in sync with RISKY in hands/main.swift.
-export const RISKY_CLICK = /(?:^|[^\p{L}])(delete|remove|erase|destroy|wipe|reset|deactivate|close (my |your )?account|cancel (my |your |the )?(subscription|plan|membership|account|order)|unsubscribe|pay|purchase|buy|place (the |your )?order|checkout|check out|confirm (payment|order|purchase|transfer)|send|transfer|withdraw|uninstall|empty trash|discard|sign out|log out|logout|format|revoke|publish|eliminar|borrar|pagar|comprar|enviar|cerrar sesi[oó]n|supprimer|effacer|payer|acheter|envoyer|se d[eé]connecter|d[eé]connexion|l[oö]schen|entfernen|bezahlen|kaufen|senden|abmelden|excluir|apagar|terminar sess[aã]o|elimina|cancella|paga|acquista|invia|esci|verwijderen|betalen|kopen|verzenden|uitloggen|afmelden|padam|hapus|bayar|beli|hantar|kirim|log keluar|nyahlanggan)(?![\p{L}])|删除|刪除|移除|清空|支付|付款|购买|購買|发送|發送|退出登录|登出|注销|削除|消去|支払|購入|送信|ログアウト|退会|삭제|결제|구매|전송|보내기|로그아웃/iu;
+export const RISKY_CLICK = /(?:^|[^\p{L}])(delete|remove|erase|destroy|wipe|reset|deactivate|close (my |your )?account|cancel (my |your |the )?(subscription|plan|membership|account|order)|unsubscribe|pay|purchase|buy|place (the |your )?order|checkout|check out|confirm (payment|order|purchase|transfer)|send|submit|transfer|withdraw|uninstall|empty trash|discard|sign out|log out|logout|format|revoke|publish|eliminar|borrar|pagar|comprar|enviar|cerrar sesi[oó]n|supprimer|effacer|payer|acheter|envoyer|se d[eé]connecter|d[eé]connexion|l[oö]schen|entfernen|bezahlen|kaufen|senden|abmelden|excluir|apagar|terminar sess[aã]o|elimina|cancella|paga|acquista|invia|esci|verwijderen|betalen|kopen|verzenden|uitloggen|afmelden|padam|hapus|bayar|beli|hantar|kirim|log keluar|nyahlanggan)(?![\p{L}])|删除|刪除|移除|清空|支付|付款|购买|購買|发送|發送|退出登录|登出|注销|削除|消去|支払|購入|送信|ログアウト|退会|삭제|결제|구매|전송|보내기|로그아웃/iu;
 export const isRiskyClick = (label) => RISKY_CLICK.test(String(label ?? ''));
 // Which kind of risky click a label is ("Delete post" → "delete"), so one yes can cover the same kind and no other.
 export function riskyKind(label) {
   const m = RISKY_CLICK.exec(String(label ?? ''));
   return m ? (m[1] ?? m[0]).toLowerCase().replace(/\s+/g, ' ') : null;
+}
+
+// A form can submit without any button saying "Submit": Return in a field, or Save/Apply/Next style buttons after
+// typing. These contextual checks belong to act_in_app (only after text was entered); isRiskyClick stays the same.
+const SUBMIT_KEY = /^(?:return|enter)$/i;
+/** Whether a key step presses Return/Enter in a way that usually submits a form (plain, or with Cmd/Ctrl/Win).
+ *  Shift+Return and Option+Return are line breaks in most apps. */
+export function isSubmitKey(key) {
+  const parts = String(key ?? '').toLowerCase().replace(/\s+/g, '').split('+').filter(Boolean);
+  if (!parts.length || !SUBMIT_KEY.test(parts.at(-1))) return false;
+  const mods = parts.slice(0, -1);
+  const submitMod = mods.some((m) => ['cmd', 'command', 'ctrl', 'control', 'win', 'windows', 'meta', 'super'].includes(m));
+  const newlineMod = mods.some((m) => ['shift', 'opt', 'option', 'alt'].includes(m));
+  return submitMod || !newlineMod;
+}
+// Labels that save or submit an edited form without a risky word of their own. Only checked after text was typed.
+const SUBMIT_LIKE = /(?:^|[^\p{L}])(save|apply|update|next|continue|finish|done|confirm|ok|okay|post|reply|comment|share|create|register|sign up|sign in|log in|join|subscribe|book|reserve|request|add|upload|submit|send|publish|guardar|aplicar|siguiente|continuar|responder|comentar|compartir|actualizar|confirmar|registrarse|iniciar sesi[oó]n|enregistrer|appliquer|suivant|continuer|r[eé]pondre|commenter|partager|mettre [aà] jour|confirmer|s'inscrire|se connecter|speichern|anwenden|weiter|fortsetzen|absenden|antworten|kommentieren|teilen|aktualisieren|best[aä]tigen|anmelden|registrieren)(?![\p{L}])|保存|提交|下一步|继续|完成|确认|发布|回复|评论|分享|登録|送信|次へ|続ける|完了|確認|投稿|返信|コメント|共有|저장|다음|계속|완료|확인|게시|답글|댓글|공유/iu;
+export const isSubmitLikeLabel = (label) => SUBMIT_LIKE.test(String(label ?? ''));
+// A field that searches rather than submits a form: typing there and pressing Return is a search.
+export const isSearchFieldLabel = (label) => /(?:^|[^\p{L}])(search|query|filter|find|suche|recherche|buscar|b[uú]squeda|busca|ricerca|cerca|zoeken|zoek|suchen|szukaj)(?:$|[^\p{L}])|搜索|搜尋|検索|찾기/iu.test(String(label ?? ''));
+// Browser chrome controls (address bar, new tab): typing there then Return navigates instead of submitting a form.
+// Kept specific so a form field labelled just "Address" or "Location" isn't mistaken for the browser bar.
+export const isAddressBarLabel = (label) => /\b(address bar|address and search bar|search or enter (a |an |web )?(address|url)|search or type (a |an |a web )?(address|url)|search with .* or enter|smart search field|enter (a )?url|type (a )?url|omnibox|location bar|new tab)\b|搜尋或輸入網址|搜索或输入网址|地址栏|網址列/i.test(String(label ?? ''));
+// Typed text with a line break acts like Return in some fields (the Windows helper sends \n as the Return key), so it
+// is treated as a submit when the target isn't a known address bar or search box.
+export const hasSubmitLineBreak = (text) => /[\r\n]/.test(String(text ?? ''));
+export function isAddressBarKey(key) {
+  const k = String(key ?? '').toLowerCase().replace(/\s+/g, '');
+  return /^(?:(?:cmd|command|ctrl|control)\+(?:t|l)|(?:alt|option)\+d)$/.test(k);
 }
 
 const LOG_SECRET_PARAM = /^(access_token|auth|authorization|api[-_]?key|apikey|code|cookie|id_token|key|password|passwd|refresh_token|secret|session|sig|signature|token)$/i;
@@ -115,6 +144,10 @@ function redactLogUrl(url) {
 /** Tool arguments as they go in the activity log: anything typed into fields or files becomes its length. */
 export function redactArgs(name, args = {}) {
   const len = (t) => `[${String(t ?? '').length} chars]`;
+  if (name === 'check_form_text_limit') return { ...args, text: len(args.text) };
+  if (name === 'find_form_field') return { target: len(args.target), controls: `[${Array.isArray(args.controls) ? args.controls.length : 0} controls]` };
+  if (name === 'find_form_text_limits') return { message: len(args.message) };
+  if (name === 'find_window_form_field') return { target: len(args.target) };
   // Steps that aren't a list (a model sent them as one string) are logged as their size only: they can hold typed
   // text too, and reading them as a list crashed the request before the tool could say what was wrong.
   if (name === 'act_in_app') return { ...args, steps: Array.isArray(args.steps) ? args.steps.map((s) => (['type', 'set', 'fill'].includes(s?.do) ? { ...s, text: len(s.text) } : s)) : args.steps == null ? [] : `[${typeof args.steps}, ${len(typeof args.steps === 'string' ? args.steps : JSON.stringify(args.steps)).slice(1)}` };

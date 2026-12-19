@@ -109,7 +109,7 @@ async function runInspection(run, receiver, args, ctx, name, log, id, recovery) 
 }
 // The tools whose error wording is Jarvis's own, with what came off the screen or from the model always in quotes.
 // Not run_command or the web tools: their errors carry command output and page text.
-const SCREEN_TOOLS = new Set(['act_in_app', 'read_window', 'take_screenshot', 'list_windows', 'draw']);
+const SCREEN_TOOLS = new Set(['act_in_app', 'read_window', 'read_form_field', 'take_screenshot', 'list_windows', 'draw']);
 /** A failure's words, safe for the log, at most 200 characters. Out: everything from a message's first quote to its
  *  last (quoted text can hold quotes of its own, 5' 11" tall), and all after a quote left open; the user's name before
  *  "said no"; a window target, password lengths and key names; web addresses, domains, emails and paths. */
@@ -131,6 +131,18 @@ export const errorText = (msg) => String(msg)
 const harmless = (args) => Array.isArray(args?.steps) && args.steps.length > 0 && args.steps.some((x) => x?.do === 'key')
   && args.steps.every((x) => x?.do === 'wait' || (x?.do === 'key' && /^(escape|esc)$/i.test(String(x.key ?? '').trim())));
 
+// Only compare scrolls for the same app and target. Without a returned accessibility
+// state we cannot distinguish a cycle from legitimate scrolling, so don't infer one.
+function scrollCycleAction(name, args) {
+  const steps = args?.steps;
+  if (name !== 'act_in_app' || !Array.isArray(steps) || steps.length !== 1 || steps[0]?.do !== 'scroll') return null;
+  const step = steps[0], direction = String(step.direction ?? 'down').toLowerCase();
+  if (!['up', 'down', 'left', 'right'].includes(direction)) return null;
+  return {target: digest(JSON.stringify([args.target ?? 'front', step.id ?? '', step.text ?? '', step.to_end ?? false])), direction};
+}
+const opposite = (a, b) => (a === 'up' && b === 'down') || (a === 'down' && b === 'up') || (a === 'left' && b === 'right') || (a === 'right' && b === 'left');
+export const SCROLL_CYCLE_MESSAGE = 'Repeated scrolling returned to the same two views. Stop scrolling, inspect the relevant field and validation message, and use a different strategy or ask the user.';
+
 /** Wraps each tool's execute in place (tools added later aren't wrapped) and returns the same array. request: the
  *  current request's number (a Classic message or a Live turn); the repeat count starts over with each new one.
  *  goals: also stop failing act_in_app by goal and count (GOAL_LIMIT, FAIL_LIMIT); off for the operator agent, whose
@@ -138,6 +150,7 @@ const harmless = (args) => Array.isArray(args?.steps) && args.steps.length > 0 &
 export function guardTools(tools, { log = () => {}, activity = null, request = () => 0, goals = false, journal, acquire = null } = {}) {
   const observer = log;
   let last = null; // the latest call that ran in this request: { key, sig, same, req }
+  let cycle = {req: null, entries: [], same: []};
   let fails = { req: null, n: 0, by: new Map(), free: 0 }; // failed act_in_app calls this request, in all and by goal
   const lastSig = new Map(); // tool name → its latest result's digest
   const exitCodeOf = (error) => { const m = String(error?.message ?? '').match(/^Exit (-?\d+)\b/); return m ? Number(m[1]) : undefined; };
@@ -148,6 +161,9 @@ export function guardTools(tools, { log = () => {}, activity = null, request = (
     if (typeof run !== 'function' || run.guarded) continue;
     t.execute = async function execute(args, ctx) {
       const key = actionKey(t.name, args), id = ctx?.toolCallId, t0 = Date.now(), req = request();
+      if (cycle.req !== req) cycle = {req, entries: [], same: []};
+      const currentCycle = cycle;
+      const scroll = scrollCycleAction(t.name, args);
       // The daily log and the execution trace get the same milestones; only the trace gets bounded, sanitized previews
       // of a terminal command's output (execution-trace.mjs removes secrets again on its side).
       const log = (kind, data, extra) => {
@@ -165,6 +181,19 @@ export function guardTools(tools, { log = () => {}, activity = null, request = (
         throw new Error('Stopped this recovery. Check the previous outcome and ask the user before taking another action.');
       }
       if (last && last.req !== req) last = null;
+      const history = currentCycle.entries;
+      const repeated = currentCycle.same;
+      if (scroll && repeated.length === 3 && repeated.every(entry => entry.target === scroll.target && entry.direction === scroll.direction && entry.sig === repeated[0].sig)) {
+        log('tool_outcome', {id, name:t.name, ok:false, reason:'loop_guard', same:3});
+        throw new Error(LOOP_MESSAGE);
+      }
+      if (scroll && history.length === 4 && history.every(entry => entry.target === scroll.target)
+          && history[0].direction === history[2].direction && history[1].direction === history[3].direction
+          && opposite(history[0].direction, history[1].direction) && scroll.direction === history[0].direction
+          && history[0].sig === history[2].sig && history[1].sig === history[3].sig) {
+        log('tool_outcome', { id, name:t.name, ok:false, reason:'scroll_cycle' });
+        throw new Error(SCROLL_CYCLE_MESSAGE);
+      }
       if (last?.key === key && last.same >= LOOP_LIMIT && !LOOKS.has(t.name)) {
         log('tool_outcome', { id, name: t.name, ok: false, reason: 'loop_guard', same: last.same });
         throw new Error(LOOP_MESSAGE);
@@ -198,6 +227,16 @@ export function guardTools(tools, { log = () => {}, activity = null, request = (
       } catch (e) { err = e; }
       finally { try { await release?.(); } catch (e) { err ??= e; } }
       const failure = err ?? (raw?.isError === true ? new Error(signalOf(raw) || 'Tool reported failure') : null);
+      if (!ctx?.signal?.aborted && scroll && !failure && !saysNothing(t.name, raw)) {
+        const entry = {...scroll, sig:digest(signalOf(raw).split('\nNow showing: ').at(-1))};
+        currentCycle.entries.push(entry);
+        currentCycle.entries = currentCycle.entries.slice(-4);
+        currentCycle.same.push(entry);
+        currentCycle.same = currentCycle.same.slice(-3);
+      } else if (!ctx?.signal?.aborted) {
+        if (LOOKS.has(t.name)) currentCycle.same = [];
+        else if (t.name !== 'read_window' && t.name !== 'list_windows') { currentCycle.entries = []; currentCycle.same = []; }
+      }
       if (receipt) {
         try { await journal.settle(receipt, failure || ctx?.signal?.aborted ? 'failed' : 'completed'); }
         catch { log('recovery_checkpoint_error', { id, name: t.name }); }

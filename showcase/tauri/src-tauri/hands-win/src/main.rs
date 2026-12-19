@@ -181,6 +181,24 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             }
             out(json!({ "ok": true, "window": win_info(&w), "control": items[id - 1].1 }))
         }
+        "read-field" => {
+            let (Some(target), Some(id), Some(expected_label), Some(expected_role), Some(bounds)) = (arg(1), arg(2).and_then(|s| s.parse::<usize>().ok()), arg(3), arg(4), arg(5)) else { fail("usage: read-field <window> <id> <label> <role> <bounds>") };
+            let Some(w) = resolve(target) else { fail("The window is no longer available.") };
+            let tree = uia::Tree::of_window(&w);
+            let controls = tree.walk(w.r, 260);
+            let Some((node, info)) = id.checked_sub(1).and_then(|i| controls.get(i)) else { fail("The field changed. Call read_window again.") };
+            let expected_bounds: Value = serde_json::from_str(bounds).unwrap_or(Value::Null);
+            if info["label"].as_str().unwrap_or("") != expected_label || info["role"].as_str().unwrap_or("") != expected_role || info["bounds"] != expected_bounds {
+                fail("The field changed. Call read_window again.");
+            }
+            let label = format!("{} {} {}", expected_label, node.name, node.help).to_lowercase().replace(['-', '_'], " ");
+            let sensitive = ["password", "passcode", "secret", "token", "credit card", "card number", "cvv", "cvc", "security code", "ssn", "social security", "iban", "routing number", "account number", "api key"].iter().any(|term| label.contains(term));
+            if !node.is_field() || node.password || sensitive || unsafe { node.el.CurrentIsPassword() }.map_or(true, |p| p.as_bool()) {
+                fail("This field cannot be read safely.");
+            }
+            let value = match uia::bounded_field_value(&node.el) { Ok(value) => value, Err(error) => fail(error) };
+            out(json!({"ok":true,"value":value}));
+        }
         "refine" => {
             let Some(list) = arg(1).and_then(|s| serde_json::from_str::<Vec<Vec<f64>>>(s).ok()) else { fail("usage: refine '[[x,y,w,h],...]' [window:<id>]") };
             let w = arg(2).and_then(resolve);

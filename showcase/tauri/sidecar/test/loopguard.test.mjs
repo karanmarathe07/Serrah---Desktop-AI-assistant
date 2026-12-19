@@ -12,6 +12,7 @@ const setup = () => {
   const tools = guardTools([
     { name: 'act_in_app', execute: async () => { state.runs++; if (state.fail) throw new Error(state.fail); return `In Chrome: scrolled.\n${state.screen}`; } },
     { name: 'take_screenshot', execute: async () => ({ content: [{ type: 'text', text: 'Screenshot of the front window.' }, { type: 'image', data: 'AAAA', mediaType: 'image/jpeg' }] }) },
+    { name: 'read_window', execute: async () => 'Window state' },
   ], { log: (kind, data) => lines.push({ kind, ...data }) });
   const call = (name, args, id = 'c') => tools.find((t) => t.name === name).execute(args, { toolCallId: id });
   return { lines, state, call };
@@ -19,6 +20,38 @@ const setup = () => {
 const scroll = (amount = 3) => ({ target: 'front', steps: [{ do: 'scroll', direction: 'down', amount }] });
 
 assert.equal(LOOP_LIMIT, 3);
+
+// Alternating between the same two accessibility states cannot continue forever.
+{
+  const {state, call, lines} = setup();
+  const turn = direction => ({target:'Brave', steps:[{do:'scroll', direction, amount:3}]});
+  for (const [direction, view] of [['down','A'], ['up','B'], ['down','A'], ['up','B']]) {
+    state.screen = `Now showing: ${view}`;
+    await call('act_in_app', turn(direction));
+    await call('read_window', {target:'Brave'});
+  }
+  await assert.rejects(call('act_in_app', turn('down')), /Repeated scrolling returned/);
+  assert.equal(state.runs, 4);
+  assert.equal(lines.at(-1).reason, 'scroll_cycle');
+}
+
+// Alternating scrolls that discover new content stay available.
+{
+  const {state, call} = setup();
+  for (let i = 0; i < 6; i++) {
+    state.screen = `Now showing: new section ${i}`;
+    await call('act_in_app', {target:'Brave', steps:[{do:'scroll', direction:i % 2 ? 'up' : 'down'}]});
+  }
+  assert.equal(state.runs, 6);
+}
+
+// Re-reading a window cannot reset repeated scrolls that never change the state.
+{
+  const {state, call} = setup();
+  for (let i = 0; i < 3; i++) { await call('act_in_app', scroll()); await call('read_window', {target:'front'}); }
+  await assert.rejects(call('act_in_app', scroll()), /nothing changed after 3 tries/);
+  assert.equal(state.runs, 3);
+}
 
 // The same scroll on the same target, three times with nothing changing: the fourth never runs, and says what to do.
 {

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { writeJson } from './store.mjs';
 
-const READ_ONLY = new Set(['read_file', 'list_files', 'search_files', 'web_fetch', 'web_search', 'browser_snapshot', 'browser_get', 'browser_console', 'browser_errors', 'browser_network', 'take_screenshot', 'read_window', 'list_windows', 'list_skills', 'plan_steps']);
+const READ_ONLY = new Set(['read_file', 'list_files', 'search_files', 'web_fetch', 'web_search', 'browser_snapshot', 'browser_get', 'browser_console', 'browser_errors', 'browser_network', 'take_screenshot', 'read_window', 'read_form_field', 'find_window_form_field', 'list_windows', 'list_skills', 'plan_steps', 'check_form_text_limit', 'find_form_field', 'find_form_text_limits']);
 
 export function createRecoveryJournal(file) {
   let initial = [];

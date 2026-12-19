@@ -410,8 +410,14 @@ func pressText(_ e: AXUIElement) -> Bool {
 // Clicks that delete, pay, send or sign out (in English and other common languages) run only when the sidecar
 // has asked the user ("confirmed").
 // Kept in sync with RISKY_CLICK in sidecar/safety.mjs.
-let RISKY = try! NSRegularExpression(pattern: #"(?:^|[^\p{L}])(delete|remove|erase|destroy|wipe|reset|deactivate|close (my |your )?account|cancel (my |your |the )?(subscription|plan|membership|account|order)|unsubscribe|pay|purchase|buy|place (the |your )?order|checkout|check out|confirm (payment|order|purchase|transfer)|send|transfer|withdraw|uninstall|empty trash|discard|sign out|log out|logout|format|revoke|publish|eliminar|borrar|pagar|comprar|enviar|cerrar sesi[oó]n|supprimer|effacer|payer|acheter|envoyer|se d[eé]connecter|d[eé]connexion|l[oö]schen|entfernen|bezahlen|kaufen|senden|abmelden|excluir|apagar|terminar sess[aã]o|elimina|cancella|paga|acquista|invia|esci|verwijderen|betalen|kopen|verzenden|uitloggen|afmelden|padam|hapus|bayar|beli|hantar|kirim|log keluar|nyahlanggan)(?![\p{L}])|删除|刪除|移除|清空|支付|付款|购买|購買|发送|發送|退出登录|登出|注销|削除|消去|支払|購入|送信|ログアウト|退会|삭제|결제|구매|전송|보내기|로그아웃"#, options: .caseInsensitive)
+let RISKY = try! NSRegularExpression(pattern: #"(?:^|[^\p{L}])(delete|remove|erase|destroy|wipe|reset|deactivate|close (my |your )?account|cancel (my |your |the )?(subscription|plan|membership|account|order)|unsubscribe|pay|purchase|buy|place (the |your )?order|checkout|check out|confirm (payment|order|purchase|transfer)|send|submit|transfer|withdraw|uninstall|empty trash|discard|sign out|log out|logout|format|revoke|publish|eliminar|borrar|pagar|comprar|enviar|cerrar sesi[oó]n|supprimer|effacer|payer|acheter|envoyer|se d[eé]connecter|d[eé]connexion|l[oö]schen|entfernen|bezahlen|kaufen|senden|abmelden|excluir|apagar|terminar sess[aã]o|elimina|cancella|paga|acquista|invia|esci|verwijderen|betalen|kopen|verzenden|uitloggen|afmelden|padam|hapus|bayar|beli|hantar|kirim|log keluar|nyahlanggan)(?![\p{L}])|删除|刪除|移除|清空|支付|付款|购买|購買|发送|發送|退出登录|登出|注销|削除|消去|支払|購入|送信|ログアウト|退会|삭제|결제|구매|전송|보내기|로그아웃"#, options: .caseInsensitive)
 func risky(_ s: String) -> Bool { RISKY.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
+
+// Labels that save or submit an edited form without a risky word of their own ("Reply", "Save", "Next").
+// Checked only after text was typed; kept in sync with SUBMIT_LIKE in sidecar/safety.mjs.
+let SUBMIT_LIKE = try! NSRegularExpression(pattern: #"(?:^|[^\p{L}])(save|apply|update|next|continue|finish|done|confirm|ok|okay|post|reply|comment|share|create|register|sign up|sign in|log in|join|subscribe|book|reserve|request|add|upload|submit|send|publish|guardar|aplicar|siguiente|continuar|responder|comentar|compartir|actualizar|confirmar|registrarse|iniciar sesi[oó]n|enregistrer|appliquer|suivant|continuer|r[eé]pondre|commenter|partager|mettre [aà] jour|confirmer|s'inscrire|se connecter|speichern|anwenden|weiter|fortsetzen|absenden|antworten|kommentieren|teilen|aktualisieren|best[aä]tigen|anmelden|registrieren)(?![\p{L}])|保存|提交|下一步|继续|完成|确认|发布|回复|评论|分享|登録|送信|次へ|続ける|完了|確認|投稿|返信|コメント|共有|저장|다음|계속|완료|확인|게시|답글|댓글|공유"#, options: .caseInsensitive)
+func submitLike(_ s: String) -> Bool { SUBMIT_LIKE.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
+func hasSubmitLineBreak(_ s: String) -> Bool { s.contains("\n") || s.contains("\r") }
 
 /// Text fields inside web pages (browsers, Electron apps) ignore a value set through accessibility:
 /// the page never hears about it and submits an empty field. Those need real keystrokes.
@@ -1223,6 +1229,20 @@ let KEY_ALIASES: [String: String] = ["*": "shift+8", "multiply": "shift+8", "tim
     "del": "forwarddelete", "arrowleft": "left", "arrowright": "right", "arrowup": "up", "arrowdown": "down", "spacebar": "space", "back": "backspace",
     // Mac text has no Cmd/Ctrl+End: the end and start of a document are Cmd+Down and Cmd+Up.
     "cmd+end": "cmd+down", "cmd+home": "cmd+up", "ctrl+end": "cmd+down", "ctrl+home": "cmd+up", "command+end": "cmd+down", "command+home": "cmd+up"]
+/// Return/Enter that could submit a form: plain, or with Cmd/Ctrl (Shift+Return and Option+Return are line breaks).
+/// Kept in sync with isSubmitKey in sidecar/safety.mjs.
+func isSubmitKey(_ combo: String) -> Bool {
+    var c = combo.lowercased().trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "")
+    if let a = KEY_ALIASES[c] { c = a }
+    var parts = c.split(separator: "+", omittingEmptySubsequences: true).map(String.init)
+    if c.hasSuffix("++") || c == "+" { parts += ["shift", "="] }
+    parts = parts.flatMap { KEY_ALIASES[$0].map { $0.split(separator: "+").map(String.init) } ?? [$0] }
+    guard let last = parts.last, last == "return" || last == "enter" else { return false }
+    let mods = parts.dropLast()
+    let submitMod = mods.contains { ["cmd", "command", "ctrl", "control", "win", "windows", "meta", "super"].contains($0) }
+    let newlineMod = mods.contains { ["shift", "opt", "option", "alt"].contains($0) }
+    return submitMod || !newlineMod
+}
 /// "cmd+a", "shift+tab", "return", "*", "cmd+end".
 func pressKey(_ combo: String) -> Bool {
     var flags: CGEventFlags = []
@@ -1639,6 +1659,10 @@ case "--self-test":
     check("the plan's window gone: that app's front window", currentWindow([pw(9, 7), pw(5, 1), pw(4, 1)], pinned: pw(2, 1))?.id == 5)
     check("the plan's window gone and none left: nothing", currentWindow([], pinned: pw(2, 1)) == nil)
     check("another app's windows are never taken", currentWindow([pw(9, 7), pw(8, 7)], pinned: pw(2, 1)) == nil)
+    check("return or cmd+return could submit a form", isSubmitKey("return") && isSubmitKey("Enter") && isSubmitKey("cmd+return") && isSubmitKey("ctrl+enter"))
+    check("shift+return and option+return are line breaks, not submits", !isSubmitKey("shift+return") && !isSubmitKey("alt+enter") && !isSubmitKey("tab") && !isSubmitKey(""))
+    check("submit-like labels are contextual", submitLike("Reply") && submitLike("Save changes") && submitLike("Next") && submitLike("保存") && !submitLike("Saved") && !submitLike("Address") && !submitLike("Settings"))
+    check("a line break in typed text can act like Return", hasSubmitLineBreak("one\ntwo") && hasSubmitLineBreak("one\r\n") && !hasSubmitLineBreak("one two"))
     exit(bad == 0 ? 0 : 1)
 
 case "trusted":
@@ -1866,6 +1890,8 @@ case "act":
     let earlyWaits = reactWaits(steps.map { $0["do"] as? String ?? "" })
     var sigBefore: String?
     var clickedSpot = false
+    // Text was entered into a field in this plan: Return/Enter or a submit-like label could submit the form.
+    var formEdited = false
     for (i, s) in steps.enumerated() {
         let what = s["do"] as? String ?? ""
         usedRealCursor = false
@@ -1908,14 +1934,22 @@ case "act":
         case "focus", "click", "set", "press_button":
             guard let (e, info) = el(s) else { out(["ok": false, "error": "Step \(i + 1): no control with id \(s["id"] ?? "?"). Call read_window again.", "done": done]) }
             emitStep(i, what, e, label: (info["label"] as? String) ?? "", text: what == "set" ? s["text"] as? String : nil)
+            let safeSubmit = (s["confirmed"] as? Bool) == true || (s["submit_safe"] as? Bool) == true
             if (what == "click" || what == "press_button"), risky((info["label"] as? String) ?? ""), (s["confirmed"] as? Bool) != true {
                 out(["ok": false, "error": "Stopped before clicking \"\(qt(info["label"] ?? ""))\": it could delete, pay, send or sign out, and the user hasn't said yes to that. Tell them, and let them click it themselves.", "done": done])
             }
+            if (what == "click" || what == "press_button"), formEdited, submitLike((info["label"] as? String) ?? ""), !safeSubmit {
+                out(["ok": false, "error": "Stopped before clicking \"\(qt(info["label"] ?? ""))\": you've typed into a field, so this could save or submit the form, and the user hasn't said yes to that. Tell them, and let them click it themselves.", "done": done])
+            }
             if what == "set", let text = s["text"] as? String {
+                if hasSubmitLineBreak(text), !safeSubmit {
+                    out(["ok": false, "error": "Stopped before setting \"\(qt(info["label"] ?? "that field"))\": the text has a line break, which can act like Return and submit the form, and the user hasn't said yes to that.", "done": done])
+                }
                 // Native fields take the value directly; web page fields need real keystrokes or the page never sees it.
                 if !typeInto(app, e, text).ok {
                     out(["ok": false, "error": "Step \(i + 1): couldn't put the cursor in \"\(qt(info["label"] ?? "that field"))\", so nothing was typed.", "done": done])
                 }
+                formEdited = true
                 done.append("set \(info["label"] ?? "field \(info["id"]!)")")
             } else if what == "focus" {
                 AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -1977,6 +2011,10 @@ case "act":
             if risky((info["text"] as? String) ?? q), (s["confirmed"] as? Bool) != true {
                 out(["ok": false, "error": "Stopped before clicking \"\(qt(info["text"] ?? q))\": it could delete, pay, send or sign out, and the user hasn't said yes to that. Tell them, and let them click it themselves.", "done": done])
             }
+            let safeSubmit = (s["confirmed"] as? Bool) == true || (s["submit_safe"] as? Bool) == true
+            if formEdited, submitLike((info["text"] as? String) ?? q), !safeSubmit {
+                out(["ok": false, "error": "Stopped before clicking \"\(qt(info["text"] ?? q))\": you've typed into a field, so this could save or submit the form, and the user hasn't said yes to that. Tell them, and let them click it themselves.", "done": done])
+            }
             emitStep(i, "click_text", e, label: (info["text"] as? String) ?? q)
             if !pressText(e) {
                 guard let f = frame(e) else { out(["ok": false, "error": "Step \(i + 1): couldn't click \"\(qt(q))\".", "done": done]) }
@@ -1998,8 +2036,13 @@ case "act":
                 out(["ok": false, "error": "Step \(i + 1): the cursor isn't in a text field, so typing would go nowhere. \(tip)", "done": done])
             }
             let text = s["text"] as? String ?? "", into = focusedEl(app), before = into.flatMap { str($0, kAXValueAttribute) }
+            let safeSubmit = (s["confirmed"] as? Bool) == true || (s["submit_safe"] as? Bool) == true
+            if hasSubmitLineBreak(text), !safeSubmit {
+                out(["ok": false, "error": "Stopped before typing text with a line break: it can act like Return and submit the form, and the user hasn't said yes to that. Tell them, and let them press it themselves.", "done": done])
+            }
             emitStep(i, "type", into, text: text)
             typeText(text)
+            if !text.isEmpty { formEdited = true }
             // Typing the app dropped (some ignore keys sent in the background) must stop here: a following
             // Return would submit whatever the field held before. A field with no value to read back can't be
             // checked, so it's reported as unconfirmed instead of typed.
@@ -2037,6 +2080,10 @@ case "act":
                 out(["ok": false, "error": "Step \(i + 1): no text field called \"\(qt(name))\" here. Check its label with read_window.", "done": done])
             }
             let label = (info["label"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? name
+            let safeSubmit = (s["confirmed"] as? Bool) == true || (s["submit_safe"] as? Bool) == true
+            if hasSubmitLineBreak(text), !safeSubmit {
+                out(["ok": false, "error": "Stopped before filling \"\(qt(label))\": the text has a line break, which can act like Return and submit the form, and the user hasn't said yes to that.", "done": done])
+            }
             emitStep(i, "fill", e, label: label, text: text)
             let isDate = ["AXDateField", "AXTimeField", "AXDateTimeArea"].contains(axRole(e))
             func took(_ r: (ok: Bool, shows: String)) -> Bool {
@@ -2067,6 +2114,7 @@ case "act":
                 }
                 out(["ok": false, "error": "Step \(i + 1): typed into \"\(qt(label))\" but it shows \"\(qt(shows.prefix(80)))\". If a cookie banner or pop-up covers the page, close it first (click_text its button), then fill again; otherwise check the field with read_window.", "done": done])
             }
+            formEdited = true
             done.append("\(label) = \"\(axRole(e) == "AXSecureTextField" ? "••••" : String(shows.prefix(60)))\"")
             controls = walk(app, w)
         case "choose":
@@ -2087,6 +2135,7 @@ case "act":
             if risky(option), (s["confirmed"] as? Bool) != true {
                 out(["ok": false, "error": "Stopped before choosing \"\(qt(option))\": it could delete, pay, send or sign out, and the user hasn't said yes to that.", "done": done])
             }
+            formEdited = true
             activate(e)
             Thread.sleep(forTimeInterval: 0.35)
             let typeable = ["AXComboBox", "AXTextField", "AXSearchField"].contains(axRole(e))
@@ -2164,13 +2213,17 @@ case "act":
             done.append("scrolled \(dir)")
             controls = walk(app, w)
         case "key":
-            emitStep(i, "key", nil, label: s["key"] as? String ?? "")
-            let combo = (s["key"] as? String ?? "").lowercased().replacingOccurrences(of: " ", with: "")
+            let keyName = s["key"] as? String ?? ""
+            let safeSubmit = (s["confirmed"] as? Bool) == true || (s["submit_safe"] as? Bool) == true
+            if isSubmitKey(keyName), formEdited, !safeSubmit {
+                out(["ok": false, "error": "Stopped before pressing \"\(keyName)\": it could submit the form, and the user hasn't said yes to that. Tell them, and let them press it themselves.", "done": done])
+            }
+            emitStep(i, "key", nil, label: keyName)
+            let combo = keyName.lowercased().replacingOccurrences(of: " ", with: "")
             // Cmd+S in the background: its menu item is greyed out while the app is behind, so ask the app to save
             // its front document directly (no dialog for one that already has a file; a new one still needs the cursor).
             if inBackground, ["cmd+s", "command+s"].contains(combo), saveInBackground(w) { done.append("pressed \(s["key"]!) (saved)"); break }
             if inBackground, ["cmd+s", "command+s"].contains(combo) { if withRealCursor({ pressKey(combo) }) != nil { done.append("pressed \(s["key"]!)") }; break }
-            let keyName = s["key"] as? String ?? ""
             let item = inBackground ? pressMenuShortcut(app, keyName, press: MENU_WORKS_BEHIND) : MenuShortcut.notFound
             var sent: Bool? = true
             switch shortcutRoute(item: item, appInFront: !inBackground, trustMenu: MENU_WORKS_BEHIND) {

@@ -13,7 +13,12 @@ export function describe(name, args = {}) {
     case 'take_screenshot': { const a = appOf(args.target); return a ? [`Looking at ${a}`, `Looked at ${a}`] : ['Looking at your screen', 'Looked at your screen']; }
     case 'list_windows': return ['Checking your windows', 'Checked your windows'];
     case 'read_window': { const a = appOf(args.target); return a ? [`Reading ${a}`, `Read ${a}`] : ['Reading a window', 'Read a window']; }
+    case 'read_form_field': return ['Reading a form field', 'Read a form field'];
     case 'act_in_app': { const a = appOf(args.target); return a ? [`Working in ${a}`, `Worked in ${a}`] : ['Working in an app', 'Worked in an app']; }
+    case 'find_form_field': return ['Matching form fields', 'Matched form fields'];
+    case 'find_window_form_field': return ['Matching form fields', 'Matched form fields'];
+    case 'find_form_text_limits': return ['Checking form validation', 'Checked form validation'];
+    case 'check_form_text_limit': return ['Checking form text limits', 'Checked form text limits'];
     case 'draw': return (args.beats ?? []).length ? ['Drawing on your screen', 'Drew on your screen'] : ['Changing the drawing', 'Changed the drawing'];
     case 'see_photo': return args.url ? [`Looking at a picture on ${host(args.url)}`, `Looked at a picture on ${host(args.url)}`] : ['Looking at a picture', 'Looked at a picture'];
     case 'read_file': return [`Reading ${short(base(args.path))}`, `Read ${short(base(args.path))}`];
