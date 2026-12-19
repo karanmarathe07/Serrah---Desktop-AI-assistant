@@ -89,7 +89,7 @@ if (process.platform === 'darwin') {
   const actInApp = tools.find((t) => t.name === 'act_in_app').description;
   assert.match(actInApp, /youtube\.com\/results\?search_query=/);
   // ...but when the user asks for the page's own search box, it uses the box.
-  assert.match(actInApp, /unless the user asks you to use the box: then fill it/);
+  assert.match(actInApp, /unless they asked to use the box \(then fill it \+ return; fill replaces any old search\)/);
 }
 
 // Linux: apps are opened by name through their .desktop files.

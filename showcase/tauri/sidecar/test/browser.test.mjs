@@ -392,7 +392,8 @@ assert.ok(!tabText.includes('token=supersecretvalue'));
 await assert.rejects(byName.browser_record.execute({ action: 'start', path: 'clip.webm' }, {}), /switched off/);
 recordAllowed = true;
 await assert.rejects(byName.browser_record.execute({ action: 'start', path: 'clip.txt' }, {}), /\.webm or \.mp4/);
-await assert.rejects(byName.browser_record.execute({ action: 'start', path: path.resolve(os.homedir(), '..', `jarvis-outside-${process.pid}.webm`) }, {}), /Blocked for safety/, 'recording outside the home folder is refused');
+// The root is outside home everywhere; the parent of home is still under /tmp on Linux, which checkWrite allows.
+await assert.rejects(byName.browser_record.execute({ action: 'start', path: path.join(path.parse(os.homedir()).root, `jarvis-outside-${process.pid}.webm`) }, {}), /Blocked for safety/, 'recording outside the home folder is refused');
 // Recording writes a file: an existing one asks first (in a folder under home, so the check itself passes here).
 const recDir = path.join(os.homedir(), `jarvis-browser-record-test-${process.pid}`);
 const recPath = path.join(recDir, 'clip.webm');
